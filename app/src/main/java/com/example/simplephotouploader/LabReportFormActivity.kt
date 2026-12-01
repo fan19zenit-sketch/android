@@ -32,7 +32,7 @@ class LabReportFormActivity : AppCompatActivity() {
         val row = intent.getStringExtra(REPORT_ID)?.let(dao::getById)
         val draft = row?.reportDraft?.takeIf { row.status == "awaiting_report" }
             ?.let { runCatching { LabReportDraft.read(it) }.getOrNull() }
-        if (!ReportPilotAccess.allowed(this) || row == null || draft == null || !ReportPilotAccess.owns(this, row)) {
+        if (row == null || draft == null || draft.mode !in ReportPilotAccess.modes(this) || !ReportPilotAccess.owns(this, row)) {
             finish()
             return
         }
@@ -114,7 +114,7 @@ class LabReportFormActivity : AppCompatActivity() {
             .apply { id = R.id.labReportBack }, LinearLayout.LayoutParams(0, -2, 1f))
         onBackPressedDispatcher.addCallback(this) { returnToCamera() }
         actions.addView(reportAction("Отправить", primary = true) {
-            if (!ReportPilotAccess.allowed(this) || !ReportPilotAccess.owns(this, row)) {
+            if (draft.mode !in ReportPilotAccess.modes(this) || !ReportPilotAccess.owns(this, row)) {
                 error.text = "Подключение для этого отчёта изменилось"
                 error.visibility = View.VISIBLE
                 return@reportAction

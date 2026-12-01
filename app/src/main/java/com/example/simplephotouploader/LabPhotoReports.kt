@@ -9,6 +9,8 @@ import java.util.UUID
 internal enum class LabReportMode(val label: String) {
     PRODUCT("Продукция"), WASTE("Списание"), PREPARATION("Заготовки"), CLEANING("Чистота");
 
+    val wire: String get() = name.lowercase()
+
     fun forPhone(pizza: Boolean): LabReportMode = if (pizza && this == CLEANING) PRODUCT else this
 
     companion object {
@@ -87,7 +89,7 @@ internal enum class ReportCameraHandoff {
 }
 
 internal data class ReportCameraState(
-    val pizza: Boolean,
+    val options: List<LabReportMode>,
     val mode: LabReportMode,
     val cleaning: LabReportSession.Cleaning?,
     val reminder: Boolean,
@@ -107,22 +109,27 @@ internal class LabReportSession(private val context: Context) {
         get() = LabReportMode.entries.firstOrNull { it.name == prefs.getString("mode", null) } ?: LabReportMode.PRODUCT
         set(value) { prefs.edit().putString("mode", value.name).apply() }
 
-    private fun waitingForServer(): Boolean {
+    private fun waitingForServer(allowed: Set<LabReportMode>): Boolean {
         val id = prefs.getString("awaiting_delivery", null) ?: return false
         val row = dao.getById(id)
-        if (ReportCameraHandoff.forRecord(row?.status, row?.jobId) == ReportCameraHandoff.WAITING_FOR_SERVER) return true
+        if (ReportCameraHandoff.forRecord(row?.status, row?.jobId) == ReportCameraHandoff.WAITING_FOR_SERVER) {
+            val mode = row?.reportData?.let { runCatching { JSONObject(it).optString("mode") }.getOrNull() }
+            return allowed.any { it.wire == mode }
+        }
         prefs.edit().remove("awaiting_delivery").putString("mode", LabReportMode.PRODUCT.name).apply()
         return false
     }
 
-    fun cameraState(pizza: Boolean, resetIdleMode: Boolean): ReportCameraState {
-        val cleaning = if (pizza) null else cleaning()
-        val isolated = !pizza && cleaningActive(cleaning)
-        val waiting = !isolated && waitingForServer()
+    fun cameraState(resetIdleMode: Boolean): ReportCameraState {
+        val allowed = ReportPilotAccess.modes(context)
+        val cleaning = if (LabReportMode.CLEANING in allowed) cleaning() else null
+        val isolated = LabReportMode.CLEANING in allowed && cleaningActive(cleaning)
+        val waiting = !isolated && waitingForServer(allowed)
         val draft = if (isolated) null else ReportPilotAccess.pendingDraft(context, dao)
         if (resetIdleMode && !isolated && !waiting && draft == null) mode = LabReportMode.PRODUCT
-        val current = if (cleaning != null) LabReportMode.CLEANING else mode.forPhone(pizza)
-        return ReportCameraState(pizza, current, cleaning, isolated && cleaningReminderRequired(cleaning), waiting, draft)
+        val current = if (cleaning != null) LabReportMode.CLEANING else mode.takeIf { it in allowed } ?: LabReportMode.PRODUCT
+        val options = LabReportMode.entries.filter { it == LabReportMode.PRODUCT || it in allowed }
+        return ReportCameraState(options, current, cleaning, isolated && cleaningReminderRequired(cleaning), waiting, draft)
     }
 
     fun submitted(id: String) {

@@ -5,6 +5,7 @@ import org.json.JSONObject
 
 internal object ReportPilotAccess {
     private const val KEY = "photo_report_phone_mode"
+    private const val MODES_KEY = "photo_report_allowed_modes"
 
     fun scope(context: Context): String? {
         if (BuildConfig.FLAVOR != "clean") return null
@@ -15,15 +16,32 @@ internal object ReportPilotAccess {
             ?.takeIf { it == AppPrefs.DEVICE_MODE_MAIN || it == AppPrefs.DEVICE_MODE_PIZZA }
     }
 
-    fun remember(context: Context, mode: String, allowed: Boolean) {
+    fun remember(context: Context, mode: String, capabilities: CookCapabilities) {
+        val allowed = modesFrom(capabilities, pizza = mode == AppPrefs.DEVICE_MODE_PIZZA)
         CookLocalSession.preferences(context).edit().apply {
-            if (allowed) putString(KEY, mode) else remove(KEY)
+            putString(KEY, mode)
+            putStringSet(MODES_KEY, allowed.map { it.name }.toSet())
         }.apply()
     }
 
-    fun allowed(context: Context): Boolean = scope(context)?.let {
-        CookLocalSession.preferences(context).getString(KEY, null) == it
-    } == true
+    internal fun modesFrom(capabilities: CookCapabilities, pizza: Boolean): Set<LabReportMode> {
+        if (!capabilities.supportsAttributedCapture) return emptySet()
+        val choices = LabReportMode.availableForPhone(pizza).filterNot { it == LabReportMode.PRODUCT }
+        val offered = capabilities.photoReportModes
+        return choices.filter { if (offered == null) capabilities.photoReports else it.wire in offered }.toSet()
+    }
+
+    fun modes(context: Context): Set<LabReportMode> {
+        val phone = scope(context) ?: return emptySet()
+        val preferences = CookLocalSession.preferences(context)
+        if (preferences.getString(KEY, null) != phone) return emptySet()
+        val choices = LabReportMode.availableForPhone(phone == AppPrefs.DEVICE_MODE_PIZZA)
+            .filterNot { it == LabReportMode.PRODUCT }
+        val saved = preferences.getStringSet(MODES_KEY, null)
+        return choices.filter { saved == null || it.name in saved }.toSet()
+    }
+
+    fun allowed(context: Context): Boolean = modes(context).isNotEmpty()
 
     fun owns(context: Context, row: PhotoRecordEntity): Boolean {
         val prefs = context.getSharedPreferences(AppPrefs.PREFS, Context.MODE_PRIVATE)
@@ -36,5 +54,9 @@ internal object ReportPilotAccess {
     }
 
     fun pendingDraft(context: Context, dao: PhotoRecordDao): PhotoRecordEntity? =
-        dao.pendingLabReportForms().firstOrNull { owns(context, it) }
+        dao.pendingLabReportForms().firstOrNull { row ->
+            owns(context, row) && row.reportDraft?.let {
+                runCatching { LabReportDraft.read(it).mode in modes(context) }.getOrDefault(false)
+            } == true
+        }
 }

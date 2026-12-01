@@ -13,7 +13,8 @@ import org.json.JSONObject
 data class CookCapabilities(val roster: Boolean, val shift: Boolean, val photoContext: Boolean, val shiftPresence: Boolean = false,
                             val shiftAssistants: Boolean = false, val operatorPhotoAuthor: Boolean = false,
                             val branchShiftTemplate: Boolean = false, val employeeVisibility: Boolean = false,
-                            val shiftTrainees: Boolean = false, val photoReports: Boolean = false) {
+                            val shiftTrainees: Boolean = false, val photoReports: Boolean = false,
+                            val photoReportModes: Set<String>? = null) {
     val supportsAttributedCapture: Boolean get() = roster && shift && photoContext
 }
 data class CookEmployee(val id: String, val displayName: String, val roles: List<String>)
@@ -61,7 +62,8 @@ class CookWorkflowClient(baseUrl: String, private val execute: (Request) -> Resp
         if (it.optInt("schemaVersion") != 1) throw IOException("Unsupported Cook API schema")
         CookCapabilities(it.optBoolean("roster"), it.optBoolean("shift"), it.optBoolean("photoContext"), it.optBoolean("shiftPresence"),
             it.optBoolean("shiftAssistants"), it.optBoolean("operatorPhotoAuthor"), it.optBoolean("branchShiftTemplate"),
-            it.optBoolean("employeeVisibility"), it.optBoolean("shiftTrainees"), it.optBoolean("photoReports"))
+            it.optBoolean("employeeVisibility"), it.optBoolean("shiftTrainees"), it.optBoolean("photoReports"),
+            if (it.has("photoReportModes")) it.optJSONArray("photoReportModes")?.let(::strings)?.toSet().orEmpty() else null)
     }
 
     fun initializeBinding(deviceId: String): CookBinding {

@@ -230,9 +230,8 @@ class MainActivity : AppCompatActivity() {
             combine(dao.observeCameraQueue(), reportRefresh) { queue, revision -> queue to revision }
                 .collect { (queue, revision) ->
                     val nextReport = if (reportPilotEnabled && !reportActionRunning) {
-                        val pizza = isPizzaPhone()
                         val reset = resetIdleReportMode
-                        withContext(Dispatchers.IO) { reports.cameraState(pizza, reset) }
+                        withContext(Dispatchers.IO) { reports.cameraState(reset) }
                     } else null
                     if (revision != reportRefresh.value) return@collect
                     if (cameraQueue != queue) {
@@ -328,6 +327,7 @@ class MainActivity : AppCompatActivity() {
             reportState ?: return
         } else null
         val reportMode = report?.mode ?: LabReportMode.PRODUCT
+        if (reportMode != LabReportMode.PRODUCT && reportMode !in ReportPilotAccess.modes(this)) return
         if (reportMode == LabReportMode.CLEANING) {
             val session = report?.cleaning
             if (report?.reminder == true || session?.let { it.readyToFinish || it.awaitingDelivery } == true) return
@@ -789,8 +789,7 @@ class MainActivity : AppCompatActivity() {
                             val capabilities = client.capabilities(device)
                             if (capabilities != null && reportScope != null && reportScope == ReportPilotAccess.scope(applicationContext) &&
                                 expectedScope == CookLocalSession.identity(applicationContext)) {
-                                ReportPilotAccess.remember(applicationContext, reportScope,
-                                    capabilities.supportsAttributedCapture && capabilities.photoReports)
+                                ReportPilotAccess.remember(applicationContext, reportScope, capabilities)
                             }
                             if (capabilities?.supportsAttributedCapture != true) {
                                 unsupported = true
@@ -822,6 +821,7 @@ class MainActivity : AppCompatActivity() {
                     catch (_: Exception) { null }
                 }
                 if (refreshReportCameraLayout()) return@launch
+                if (reportPilotEnabled && !captures.busy) refreshReportState()
                 botRosterCapabilityChecked = verified != null || unsupported
                 botRosterScope = verified?.takeIf { it.second && !isPizzaPhone() }?.let { expectedScope to it.first }
                 if (verified != null) {
@@ -853,7 +853,7 @@ class MainActivity : AppCompatActivity() {
         if (state.cleaningActive) return
 
         strip.removeAllViews()
-        val options = LabReportMode.availableForPhone(state.pizza)
+        val options = state.options
         options.forEachIndexed { index, option ->
             val button = AppCompatButton(this).apply {
                 text = option.label
@@ -866,7 +866,8 @@ class MainActivity : AppCompatActivity() {
                 setPadding(photoDp(1), photoDp(4), photoDp(1), photoDp(4))
                 isSelected = option == state.mode
                 setOnClickListener {
-                    if (captures.busy || reportState != state || !ReportPilotAccess.allowed(this@MainActivity)) return@setOnClickListener
+                    if (captures.busy || reportState != state ||
+                        (option != LabReportMode.PRODUCT && option !in ReportPilotAccess.modes(this@MainActivity))) return@setOnClickListener
                     if (draft != null) openReportForm(draft)
                     else if (!state.waitingForServer) {
                         if (option == LabReportMode.CLEANING) {
@@ -892,9 +893,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun confirmCleaningEntry() {
-        if (isPizzaPhone()) return
+        if (LabReportMode.CLEANING !in ReportPilotAccess.modes(this)) return
         shiftClosingScreen.confirmEntry {
-            runReportAction { reports.enterCleaning() }
+            if (LabReportMode.CLEANING in ReportPilotAccess.modes(this)) runReportAction { reports.enterCleaning() }
         }
     }
 
