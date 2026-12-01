@@ -5,9 +5,29 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+data class CameraQueueSummary(
+    val queued: Int = 0,
+    val atServer: Int = 0,
+    val issues: Int = 0,
+    val thumbnailPath: String? = null,
+)
 
 @Dao
 interface PhotoRecordDao {
+    @Query("""
+        SELECT COUNT(CASE WHEN queuedInUploadQueue = 1 THEN 1 END) AS queued,
+               COUNT(CASE WHEN status IN ('uploaded_to_server', 'sending_to_chat') THEN 1 END) AS atServer,
+               COUNT(CASE WHEN status IN ('error', 'needs_review', 'delivery_unknown') THEN 1 END) AS issues,
+               (SELECT thumbnailPath FROM photo_records
+                WHERE status NOT IN ('local_preparing', 'cleaning_discarded', 'report_discarded')
+                ORDER BY capturedAt DESC LIMIT 1) AS thumbnailPath
+        FROM photo_records
+        WHERE status NOT IN ('local_preparing', 'cleaning_discarded', 'report_discarded')
+    """)
+    fun observeCameraQueue(): Flow<CameraQueueSummary>
+
     @Query("UPDATE photo_records SET thumbnailPath = :thumb, status = :status, error = :error, queuedInUploadQueue = :queue, cleaningSession = :session, cleaningStep = :step WHERE photoPath = :path AND status = 'local_preparing' AND jobId IS NULL")
     fun finishLocalPreparation(path: String, thumb: String?, error: String?, status: String, queue: Boolean,
                                session: String?, step: Int?): Int

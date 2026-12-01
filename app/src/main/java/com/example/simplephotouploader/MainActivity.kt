@@ -27,6 +27,8 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -60,6 +62,8 @@ class MainActivity : AppCompatActivity() {
     private var cameraStarting = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var refreshJob: Job? = null
+    private var cameraQueueJob: Job? = null
+    private var cameraQueue = CameraQueueSummary()
     private var cookMode = false
     private var currentBinding: CookBinding? = null
     private var currentBindingScope: String? = null
@@ -72,13 +76,17 @@ class MainActivity : AppCompatActivity() {
     private val reports by lazy { LabReportSession(applicationContext) }
     private var reportPilotEnabled = false
     private var lastPromptedReportId: String? = null
-    private var reportPanelKey = ""
+    private var renderedReportState: ReportCameraState? = null
+    private var reportState: ReportCameraState? = null
+    private val reportRefresh = MutableStateFlow(0)
+    private var resetIdleReportMode = false
+    private var captureAfterReportRefresh = false
+    private var reportActionRunning = false
     private val shiftClosingScreen by lazy { LabShiftClosingScreen(this) }
-    private val reportDao get() = PilotDatabase.get(applicationContext).photoRecordDao()
     private val cleaningBack = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
-            if (reports.cleaningReminderRequired()) {
-                saveCleaningAction(reports.cancelCleaningReminder())
+            if (reportState?.reminder == true) {
+                runReportAction { reports.cancelCleaningReminder() }
                 return
             }
             android.widget.Toast.makeText(this@MainActivity, R.string.lab_cleaning_locked,
@@ -148,11 +156,7 @@ class MainActivity : AppCompatActivity() {
             findViewById<View>(R.id.labCleaningCapture).setOnClickListener { takePhoto() }
             setupCleaningButtons()
             onBackPressedDispatcher.addCallback(this, cleaningBack)
-            if (savedInstanceState == null && !reports.cleaningActive() &&
-                pendingReportDraft() == null && reports.pendingDelivery() == null) {
-                reports.mode = LabReportMode.PRODUCT
-            }
-            renderReportControls()
+            resetIdleReportMode = savedInstanceState == null
         }
     }
 
@@ -167,7 +171,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         if (isFinishing) return
         if (refreshReportCameraLayout()) return
-        if (reportPilotEnabled) renderReportControls()
+        observeCameraQueue()
         if (BuildConfig.FLAVOR == "clean" && rotationListener.canDetectOrientation()) rotationListener.enable()
         if (imageCapture == null && !cameraStarting &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
@@ -191,40 +195,70 @@ class MainActivity : AppCompatActivity() {
         }
         refreshJob = scope.launch {
             while (isActive) {
-                val items = withContext(Dispatchers.IO) { PhotoHistoryStore.list(this@MainActivity) }
-                val queued = items.count { it.queuedInUploadQueue }
-                val server = items.count { it.status in setOf("uploaded_to_server", "sending_to_chat") }
-                val legacyIssues = if (BuildConfig.FLAVOR == "clean") 0 else
-                    items.count { it.status in setOf("error", "needs_review", "delivery_unknown") }
-                val shiftSync = if (cookMode) CookLocalSession.preferences(this@MainActivity)
-                    .getString(CookOfflineSyncWorker.SYNC_STATE, null) else null
-                statusText.text = when {
-                    cameraError -> getString(R.string.camera_unavailable)
-                    captures.busy -> getString(R.string.camera_capturing)
-                    cookMode && !hasCaptureSelection() -> getString(R.string.camera_shift_required)
-                    filesDir.usableSpace < 200L * 1024 * 1024 -> getString(R.string.camera_low_storage)
-                    RemoteSupport.settings(this@MainActivity).uploadsPaused -> getString(R.string.support_paused)
-                    legacyIssues > 0 -> getString(R.string.camera_issues, legacyIssues)
-                    shiftSync == "attention" -> getString(R.string.camera_shift_sync_attention)
-                    queued > 0 -> getString(R.string.camera_queued, queued)
-                    server > 0 -> getString(R.string.camera_server, server)
-                    shiftSync == "waiting" -> getString(R.string.camera_shift_sync_pending)
-                    else -> getString(R.string.camera_ready)
-                }
+                updateCameraStatus()
                 setCaptureEnabled(imageCapture != null && !captures.busy)
                 if (cookMode) refreshCookPanel()
                 if (refreshReportCameraLayout()) break
-                if (reportPilotEnabled) renderReportControls()
-                val thumb = items.firstOrNull()?.thumbnailPath
-                (settingsButton as? ImageView)?.let { image ->
-                    if (image.tag != thumb) {
-                        val bitmap = withContext(Dispatchers.IO) { thumb?.let { BitmapFactory.decodeFile(it) } }
-                        if (bitmap != null) image.setImageBitmap(bitmap)
-                        image.tag = thumb
-                    }
-                }
                 delay(2000)
             }
+        }
+    }
+
+    private fun updateCameraStatus() {
+        val shiftSync = if (cookMode) CookLocalSession.preferences(this)
+            .getString(CookOfflineSyncWorker.SYNC_STATE, null) else null
+        val text = when {
+            cameraError -> getString(R.string.camera_unavailable)
+            captures.busy -> getString(R.string.camera_capturing)
+            cookMode && !hasCaptureSelection() -> getString(R.string.camera_shift_required)
+            filesDir.usableSpace < 200L * 1024 * 1024 -> getString(R.string.camera_low_storage)
+            RemoteSupport.settings(this).uploadsPaused -> getString(R.string.support_paused)
+            BuildConfig.FLAVOR != "clean" && cameraQueue.issues > 0 -> getString(R.string.camera_issues, cameraQueue.issues)
+            shiftSync == "attention" -> getString(R.string.camera_shift_sync_attention)
+            cameraQueue.queued > 0 -> getString(R.string.camera_queued, cameraQueue.queued)
+            cameraQueue.atServer > 0 -> getString(R.string.camera_server, cameraQueue.atServer)
+            shiftSync == "waiting" -> getString(R.string.camera_shift_sync_pending)
+            else -> getString(R.string.camera_ready)
+        }
+        if (statusText.text.toString() != text) statusText.text = text
+    }
+
+    private fun observeCameraQueue() {
+        cameraQueueJob?.cancel()
+        cameraQueueJob = scope.launch {
+            val dao = withContext(Dispatchers.IO) { PilotDatabase.get(applicationContext).photoRecordDao() }
+            combine(dao.observeCameraQueue(), reportRefresh) { queue, revision -> queue to revision }
+                .collect { (queue, revision) ->
+                    val nextReport = if (reportPilotEnabled && !reportActionRunning) {
+                        val pizza = isPizzaPhone()
+                        val reset = resetIdleReportMode
+                        withContext(Dispatchers.IO) { reports.cameraState(pizza, reset) }
+                    } else null
+                    if (revision != reportRefresh.value) return@collect
+                    if (cameraQueue != queue) {
+                        cameraQueue = queue
+                        updateCameraStatus()
+                    }
+                    if (nextReport != null && !reportActionRunning) {
+                        resetIdleReportMode = false
+                        reportState = nextReport
+                        renderReportControls(nextReport)
+                        setCaptureEnabled(imageCapture != null && !captures.busy)
+                        if (captureAfterReportRefresh) {
+                            captureAfterReportRefresh = false
+                            takePhoto()
+                        }
+                    }
+                    (settingsButton as? ImageView)?.let { image ->
+                        if (image.tag != queue.thumbnailPath) {
+                            val bitmap = withContext(Dispatchers.IO) {
+                                queue.thumbnailPath?.let { BitmapFactory.decodeFile(it) }
+                            }
+                            if (bitmap != null) image.setImageBitmap(bitmap)
+                            image.tag = queue.thumbnailPath
+                        }
+                    }
+                }
         }
     }
 
@@ -239,6 +273,9 @@ class MainActivity : AppCompatActivity() {
             physicalRotation = null
         }
         refreshJob?.cancel()
+        cameraQueueJob?.cancel()
+        reportState = null
+        captureAfterReportRefresh = false
         botRosterJob?.cancel()
         cookRefreshJob?.cancel()
         botRosterScope = null
@@ -286,17 +323,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun takePhoto() {
         val camera = imageCapture ?: return
-        val reportMode = if (reportPilotEnabled && ReportPilotAccess.allowed(this)) currentReportMode() else LabReportMode.PRODUCT
+        val report = if (reportPilotEnabled) {
+            if (!ReportPilotAccess.allowed(this)) return
+            reportState ?: return
+        } else null
+        val reportMode = report?.mode ?: LabReportMode.PRODUCT
         if (reportMode == LabReportMode.CLEANING) {
-            val session = reports.cleaning()
-            if (reports.cleaningReminderRequired(session) || session?.let { it.readyToFinish || it.awaitingDelivery } == true) return
-        }
-        if (reportPilotEnabled && ReportPilotAccess.allowed(this) && reportMode != LabReportMode.CLEANING) {
-            pendingReportDraft()?.let { openReportForm(it); return }
-            if (reports.pendingDelivery() != null) {
-                renderReportControls()
-                return
-            }
+            val session = report?.cleaning
+            if (report?.reminder == true || session?.let { it.readyToFinish || it.awaitingDelivery } == true) return
+        } else {
+            report?.draft?.let { openReportForm(it); return }
+            if (report?.waitingForServer == true) return
         }
         if (filesDir.usableSpace < 15L * 1024 * 1024) {
             AlertDialog.Builder(this).setMessage(R.string.camera_low_storage)
@@ -332,13 +369,12 @@ class MainActivity : AppCompatActivity() {
                     val operatorIds = snapshot.shift.operators.toSet()
                     val shiftKey = listOf(CookLocalSession.identity(applicationContext),
                         snapshot.shift.operationalDate, snapshot.shift.id).joinToString("|")
-                    val current = reports.cleaning()?.takeIf { it.shiftKey == shiftKey && it.operator.id in operatorIds }
+                    val current = report?.cleaning?.takeIf { it.shiftKey == shiftKey && it.operator.id in operatorIds }
                     if (current == null) {
                         captures.finish(captureId)
                         val operators = snapshot.employees.filter { it.id in operatorIds }.map { LabReportPerson(it.id, it.displayName) }
                         fun start(operator: LabReportPerson) {
-                            if (reports.bindCleaningToShift(shiftKey, operator)) takePhoto()
-                            else statusText.setText(R.string.lab_cleaning_save_error)
+                            runReportAction(resumeCapture = true) { reports.bindCleaningToShift(shiftKey, operator) }
                         }
                         when (operators.size) {
                             0 -> AlertDialog.Builder(this).setMessage("Добавьте оператора в текущую смену")
@@ -480,7 +516,7 @@ class MainActivity : AppCompatActivity() {
                                     withContext(Dispatchers.Main) {
                                         if (!isDestroyed) {
                                             statusText.setText(if (timedOut.get()) R.string.camera_late_capture else R.string.camera_saved)
-                                            if (reportPilotEnabled) renderReportControls()
+                                            if (reportPilotEnabled) refreshReportState()
                                         }
                                     }
                                 } catch (error: Exception) {
@@ -802,29 +838,22 @@ class MainActivity : AppCompatActivity() {
         startActivity(LabReportFormActivity.intent(this, row.id))
     }
 
-    private fun renderReportControls() {
+    private fun renderReportControls(state: ReportCameraState) {
         val strip = findViewById<LinearLayout>(R.id.labReportModes) ?: return
         val tip = findViewById<TextView>(R.id.labReportStep)
-        val pizza = isPizzaPhone()
-        val cleaning = if (pizza) null else reports.cleaning()
-        val isolated = !pizza && reports.cleaningActive(cleaning)
-        val reminder = isolated && reports.cleaningReminderRequired(cleaning)
-        val delivery = if (isolated) null else reports.pendingDelivery()
-        val mode = currentReportMode(pizza, cleaning)
-        val draft = if (isolated) null else pendingReportDraft()
+        val draft = state.draft
         if (draft != null && draft.id != lastPromptedReportId &&
             lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
             openReportForm(draft)
         }
-        val key = listOf(pizza, mode, reminder, cleaning, delivery?.status, draft?.id).joinToString("|")
-        if (key == reportPanelKey) return
-        reportPanelKey = key
-        showCleaningScreen(isolated, strip)
-        shiftClosingScreen.render(isolated, reminder, cleaning, statusText.text)
-        if (isolated) return
+        if (state == renderedReportState) return
+        renderedReportState = state
+        showCleaningScreen(state.cleaningActive, strip)
+        shiftClosingScreen.render(state.cleaningActive, state.reminder, state.cleaning, statusText.text)
+        if (state.cleaningActive) return
 
         strip.removeAllViews()
-        val options = LabReportMode.availableForPhone(pizza)
+        val options = LabReportMode.availableForPhone(state.pizza)
         options.forEachIndexed { index, option ->
             val button = AppCompatButton(this).apply {
                 text = option.label
@@ -835,16 +864,16 @@ class MainActivity : AppCompatActivity() {
                 stylePhotoButton()
                 setBackgroundResource(R.drawable.lab_report_mode_background)
                 setPadding(photoDp(1), photoDp(4), photoDp(1), photoDp(4))
-                isSelected = option == mode
+                isSelected = option == state.mode
                 setOnClickListener {
-                    if (captures.busy) return@setOnClickListener
+                    if (captures.busy || reportState != state || !ReportPilotAccess.allowed(this@MainActivity)) return@setOnClickListener
                     if (draft != null) openReportForm(draft)
-                    else if (delivery == null) {
+                    else if (!state.waitingForServer) {
                         if (option == LabReportMode.CLEANING) {
                             confirmCleaningEntry()
                         } else {
-                            reports.mode = if (option == mode) LabReportMode.PRODUCT else option
-                            renderReportControls()
+                            reports.mode = if (option == state.mode) LabReportMode.PRODUCT else option
+                            refreshReportState()
                         }
                     }
                 }
@@ -855,30 +884,22 @@ class MainActivity : AppCompatActivity() {
         }
         val message = when {
             draft != null -> "Заполните отчёт о последнем снимке"
-            delivery != null -> if (delivery.status in setOf("error", "needs_review", "delivery_unknown"))
-                "Проверьте отправку отчёта в истории" else "Ожидаем отправку отчёта"
+            state.waitingForServer -> getString(R.string.report_waiting_for_server)
             else -> ""
         }
         tip.text = message
         tip.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
     }
 
-    private fun currentReportMode(
-        pizza: Boolean = isPizzaPhone(),
-        cleaning: LabReportSession.Cleaning? = if (pizza) null else reports.cleaning(),
-    ): LabReportMode = (if (cleaning != null) LabReportMode.CLEANING else reports.mode).forPhone(pizza)
-
     private fun confirmCleaningEntry() {
         if (isPizzaPhone()) return
         shiftClosingScreen.confirmEntry {
-            if (reports.enterCleaning()) renderReportControls()
-            else android.widget.Toast.makeText(this, R.string.lab_cleaning_start_error,
-                android.widget.Toast.LENGTH_SHORT).show()
+            runReportAction { reports.enterCleaning() }
         }
     }
 
     private fun setupCleaningButtons() {
-        shiftClosingScreen.onReminderStart { saveCleaningAction(reports.acknowledgeCleaningReminder()) }
+        shiftClosingScreen.onReminderStart { runReportAction { reports.acknowledgeCleaningReminder() } }
         fun action(id: Int, onClick: () -> Unit) {
             findViewById<Button>(id).apply {
                 textSize = 14f
@@ -886,34 +907,57 @@ class MainActivity : AppCompatActivity() {
                 setBackgroundResource(R.drawable.lab_report_mode_background)
                 setPadding(photoDp(10), photoDp(4), photoDp(10), photoDp(4))
                 setOnClickListener {
-                    if (captures.busy) return@setOnClickListener
+                    if (captures.busy || reportState == null) return@setOnClickListener
                     onClick()
                 }
             }
         }
         action(R.id.labCleaningRetry) {
-            val session = reports.cleaning() ?: return@action
-            scope.launch {
-                withContext(Dispatchers.IO) { reports.retryCleaning(session.id) }
+            val session = reportState?.cleaning ?: return@action
+            runReportAction(onSaved = {
                 UploadCoordinator.kick(applicationContext)
                 UploadStatusSyncWorker.enqueueBurst(applicationContext)
-                renderReportControls()
+            }) {
+                reports.retryCleaning(session.id)
+                true
             }
         }
         action(R.id.labCleaningFinish) {
-            val finished = reports.finishCleaning()
-            if (finished) {
+            runReportAction(onSaved = {
                 PhotoUploadWorker.enqueue(applicationContext)
                 UploadCoordinator.kick(applicationContext)
-            }
-            saveCleaningAction(finished)
+            }) { reports.finishCleaning() }
         }
     }
 
-    private fun saveCleaningAction(saved: Boolean) {
-        if (saved) renderReportControls()
-        else android.widget.Toast.makeText(this, R.string.lab_cleaning_save_error,
-            android.widget.Toast.LENGTH_SHORT).show()
+    private fun runReportAction(resumeCapture: Boolean = false, onSaved: () -> Unit = {}, action: () -> Boolean) {
+        if (reportActionRunning || !ReportPilotAccess.allowed(this)) return
+        reportActionRunning = true
+        refreshReportState()
+        scope.launch {
+            val saved = try {
+                withContext(Dispatchers.IO) { action() }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e("Camera", "Could not save report state", error)
+                false
+            } finally {
+                reportActionRunning = false
+            }
+            if (saved) {
+                captureAfterReportRefresh = resumeCapture && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+                onSaved()
+            } else android.widget.Toast.makeText(this@MainActivity, R.string.lab_cleaning_save_error,
+                android.widget.Toast.LENGTH_SHORT).show()
+            refreshReportState()
+        }
+    }
+
+    private fun refreshReportState() {
+        reportState = null
+        reportRefresh.value += 1
+        setCaptureEnabled(imageCapture != null && !captures.busy)
     }
 
     private fun showCleaningScreen(active: Boolean, strip: View) {
@@ -926,16 +970,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setCaptureEnabled(enabled: Boolean) {
-        captureButton.isEnabled = enabled
+        captureButton.isEnabled = enabled && (!reportPilotEnabled || reportState?.waitingForServer == false)
         if (reportPilotEnabled) {
-            findViewById<View>(R.id.labCleaningCapture).isEnabled = enabled
+            findViewById<View>(R.id.labCleaningCapture).isEnabled = enabled && reportState?.cleaningActive == true
             for (id in listOf(R.id.labCleaningRetry, R.id.labCleaningFinish)) {
-                findViewById<View>(id).isEnabled = !captures.busy
+                findViewById<View>(id).isEnabled = !captures.busy && reportState != null
             }
         }
     }
-
-    private fun pendingReportDraft(): PhotoRecordEntity? = ReportPilotAccess.pendingDraft(this, reportDao)
 
     private fun refreshReportCameraLayout(): Boolean {
         if (isFinishing || isDestroyed || captures.busy || reportPilotEnabled == ReportPilotAccess.allowed(this)) return false

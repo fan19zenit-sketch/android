@@ -74,7 +74,30 @@ internal object LabCleaningChecklist {
     }
 }
 
-internal class LabReportSession(context: Context) {
+internal enum class ReportCameraHandoff {
+    WAITING_FOR_SERVER, SERVER_SAVED, RETURN_TO_PRODUCT;
+
+    companion object {
+        fun forRecord(status: String?, jobId: String?): ReportCameraHandoff = when {
+            !jobId.isNullOrBlank() -> SERVER_SAVED
+            status in setOf("queued", "sending", "retrying") -> WAITING_FOR_SERVER
+            else -> RETURN_TO_PRODUCT
+        }
+    }
+}
+
+internal data class ReportCameraState(
+    val pizza: Boolean,
+    val mode: LabReportMode,
+    val cleaning: LabReportSession.Cleaning?,
+    val reminder: Boolean,
+    val waitingForServer: Boolean,
+    val draft: PhotoRecordEntity?,
+) {
+    val cleaningActive: Boolean get() = mode == LabReportMode.CLEANING
+}
+
+internal class LabReportSession(private val context: Context) {
     private val prefs = context.getSharedPreferences("photo_reports_" + MessageDigest.getInstance("SHA-256")
         .digest((CookLocalSession.identity(context) + "\u0000" + ReportPilotAccess.scope(context)).toByteArray())
         .joinToString("") { "%02x".format(it) }, Context.MODE_PRIVATE)
@@ -84,14 +107,22 @@ internal class LabReportSession(context: Context) {
         get() = LabReportMode.entries.firstOrNull { it.name == prefs.getString("mode", null) } ?: LabReportMode.PRODUCT
         set(value) { prefs.edit().putString("mode", value.name).apply() }
 
-    fun pendingDelivery(): PhotoRecordEntity? {
-        val id = prefs.getString("awaiting_delivery", null) ?: return null
+    private fun waitingForServer(): Boolean {
+        val id = prefs.getString("awaiting_delivery", null) ?: return false
         val row = dao.getById(id)
-        if (row == null || row.status == "sent") {
-            prefs.edit().remove("awaiting_delivery").putString("mode", LabReportMode.PRODUCT.name).apply()
-            return null
-        }
-        return row
+        if (ReportCameraHandoff.forRecord(row?.status, row?.jobId) == ReportCameraHandoff.WAITING_FOR_SERVER) return true
+        prefs.edit().remove("awaiting_delivery").putString("mode", LabReportMode.PRODUCT.name).apply()
+        return false
+    }
+
+    fun cameraState(pizza: Boolean, resetIdleMode: Boolean): ReportCameraState {
+        val cleaning = if (pizza) null else cleaning()
+        val isolated = !pizza && cleaningActive(cleaning)
+        val waiting = !isolated && waitingForServer()
+        val draft = if (isolated) null else ReportPilotAccess.pendingDraft(context, dao)
+        if (resetIdleMode && !isolated && !waiting && draft == null) mode = LabReportMode.PRODUCT
+        val current = if (cleaning != null) LabReportMode.CLEANING else mode.forPhone(pizza)
+        return ReportCameraState(pizza, current, cleaning, isolated && cleaningReminderRequired(cleaning), waiting, draft)
     }
 
     fun submitted(id: String) {
