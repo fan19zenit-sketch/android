@@ -43,6 +43,9 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <activity android:name=".LabReportFormActivity" android:exported="false"
+            android:theme="@style/Theme.SimplePhotoUploader.NoActionBar"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize" />
         <activity
             android:name=".HistoryActivity"
             android:exported="false"

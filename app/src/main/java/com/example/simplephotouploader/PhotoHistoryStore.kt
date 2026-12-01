@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.time.Instant
@@ -28,6 +29,7 @@ object PhotoHistoryStore {
         val queuedInUploadQueue: Boolean,
         val photoContextAck: String? = null,
         val captureAuthor: String? = null,
+        val reportTitle: String? = null,
     )
 
     fun addQueued(
@@ -38,6 +40,8 @@ object PhotoHistoryStore {
         captureDeviceUuid: String? = null,
         captureBackendUrl: String? = null,
         locallyPreparing: Boolean = false,
+        reportData: String? = null,
+        reportDraft: String? = null,
     ): String {
         val dao = PilotDatabase.get(context).photoRecordDao()
         val existing = dao.getByPhotoPath(photoPath)
@@ -63,27 +67,80 @@ object PhotoHistoryStore {
                 photoContext = photoContext,
                 captureDeviceUuid = captureDeviceUuid,
                 captureBackendUrl = captureBackendUrl,
+                reportData = reportData,
+                reportDraft = reportDraft,
             )
         )
         return id
     }
 
-    fun finishPreparation(context: Context, path: String, id: String, holdReason: String?) {
+    internal fun finishPreparation(context: Context, path: String, id: String, holdReason: String?,
+                                   needsReportForm: Boolean = false, cleaning: LabReportSession.Cleaning? = null) {
+        if (cleaning != null && holdReason != null) {
+            holdOrDropPreparation(context, File(path))
+            return
+        }
         val thumbnail = createThumbnail(context, path, id)
-        val updated = PilotDatabase.get(context).photoRecordDao().finishLocalPreparation(
-            path, thumbnail, holdReason, if (holdReason == null) "queued" else "needs_review", holdReason == null)
-        check(updated == 1) { "Preparation no longer owns this capture" }
+        val ready = holdReason == null
+        val status = when {
+            !ready -> "needs_review"
+            needsReportForm -> "awaiting_report"
+            cleaning != null -> "cleaning_review"
+            else -> "queued"
+        }
+        val db = PilotDatabase.get(context)
+        val dao = db.photoRecordDao()
+        db.runInTransaction {
+            val updated = dao.finishLocalPreparation(path, thumbnail, holdReason, status,
+                ready && !needsReportForm && cleaning == null, cleaning?.id, cleaning?.step?.plus(1))
+            check(updated == 1) { "Preparation no longer owns this capture" }
+            if (cleaning != null && cleaning.step > 0) {
+                dao.releaseCleaningPhoto(cleaning.id, cleaning.step)
+            }
+        }
     }
 
     fun holdOrDropPreparation(context: Context, file: File) {
         val db = PilotDatabase.get(context)
-        db.runInTransaction {
-            val dao = db.photoRecordDao()
+        val dao = db.photoRecordDao()
+        val discarded = db.runInTransaction<PhotoRecordEntity?> {
             val record = dao.getByPhotoPath(file.absolutePath)
-            if (record?.status != "local_preparing") return@runInTransaction
+            if (record?.status != "local_preparing") return@runInTransaction null
+            val reportMode = record.reportData?.let { runCatching { JSONObject(it).optString("mode") }.getOrNull() }
+            if (reportMode == "cleaning") {
+                dao.update(record.asDiscardedCleaningPhoto())
+                return@runInTransaction record
+            }
             if (file.length() > 0) dao.update(record.copy(status = "needs_review",
                 error = context.getString(R.string.camera_save_error)))
             else dao.deleteByPhotoPath(file.absolutePath)
+            null
+        }
+        discarded?.let { purgeDiscardedLocalPhoto(context, it) }
+    }
+
+    private fun PhotoRecordEntity.asDiscardedCleaningPhoto() =
+        copy(status = "cleaning_discarded", queuedInUploadQueue = false, cleaningSession = null, cleaningStep = null)
+
+    internal fun discardLabReportDraft(context: Context, id: String): Boolean {
+        val dao = PilotDatabase.get(context).photoRecordDao()
+        val draft = dao.getById(id) ?: return false
+        if (dao.discardLabReport(id) != 1) return false
+        purgeDiscardedLocalPhoto(context, draft)
+        return true
+    }
+
+    internal fun purgeDiscardedLocalPhotos(context: Context) {
+        PilotDatabase.get(context).photoRecordDao().discardedLocalPhotos().forEach {
+            purgeDiscardedLocalPhoto(context, it)
+        }
+    }
+
+    private fun purgeDiscardedLocalPhoto(context: Context, record: PhotoRecordEntity) {
+        val file = File(record.photoPath)
+        val thumb = record.thumbnailPath?.let(::File) ?: File(context.filesDir, "history_thumbs/" + record.id + ".jpg")
+        if ((file.delete() || !file.exists()) && (thumb.delete() || !thumb.exists())) {
+            PilotDatabase.get(context).photoRecordDao().deleteDiscardedLocalPhoto(record.id)
         }
     }
 
@@ -160,7 +217,10 @@ object PhotoHistoryStore {
                         "failed" -> if (job["delivery_outcome"] == "unknown") "delivery_unknown" else "error"
                         else -> item.status
                     }
+                    val canRetryCleaning = item.cleaningSession != null &&
+                        job["status"] == "failed" && job["delivery_outcome"] == "not_sent"
                     dao.update(item.copy(
+                        jobId = if (canRetryCleaning) null else item.jobId,
                         status = mappedStatus,
                         sentAt = when {
                             mappedStatus == "sent" -> job["sent_at"] ?: item.sentAt ?: Instant.now().toString()
@@ -265,6 +325,14 @@ object PhotoHistoryStore {
     }
 
     private fun toEntry(entity: PhotoRecordEntity): Entry {
+        val captureAuthor = entity.photoContext?.let { raw -> runCatching {
+            val data = JSONObject(raw)
+            when (data.optString("selectionSource")) {
+                "shared" -> "Совместная работа"
+                "explicit_unknown" -> null
+                else -> (data.opt("cookNameSnapshot") as? String)?.takeIf { it.isNotBlank() }
+            }
+        }.getOrNull() }
         return Entry(
             id = entity.id,
             jobId = entity.jobId,
@@ -278,14 +346,8 @@ object PhotoHistoryStore {
             error = entity.error,
             queuedInUploadQueue = entity.queuedInUploadQueue,
             photoContextAck = entity.photoContextAck,
-            captureAuthor = entity.photoContext?.let { raw -> runCatching {
-                val data = org.json.JSONObject(raw)
-                when (data.optString("selectionSource")) {
-                    "shared" -> "Совместная работа"
-                    "explicit_unknown" -> null
-                    else -> (data.opt("cookNameSnapshot") as? String)?.takeIf { it.isNotBlank() }
-                }
-            }.getOrNull() },
+            captureAuthor = captureAuthor,
+            reportTitle = if (entity.reportDraft != null || entity.reportData != null) labHistoryTitle(entity, captureAuthor) else null,
         )
     }
 }

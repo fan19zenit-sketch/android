@@ -1,0 +1,33 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@id/labCameraControls"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/sushi_ink"
+    android:gravity="center_vertical"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@id/statusText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:accessibilityLiveRegion="polite"
+        android:gravity="center"
+        android:paddingHorizontal="12dp"
+        android:textColor="@color/photo_muted"
+        android:textSize="12sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@id/labReportStep"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:accessibilityLiveRegion="polite"
+        android:paddingHorizontal="12dp"
+        android:paddingTop="6dp"
+        android:textColor="@color/photo_muted"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <include layout="@layout/camera_console" />
+
+</LinearLayout>

@@ -1,0 +1,26 @@
+<resources>
+    <item name="labReportForm" type="id" />
+    <item name="labReportTitle" type="id" />
+    <item name="labReportAmount" type="id" />
+    <item name="labReportDetail" type="id" />
+    <item name="labReportResponsible" type="id" />
+    <item name="labReportBack" type="id" />
+    <item name="labReportSubmit" type="id" />
+    <item name="labReportModes" type="id" />
+    <item name="labReportStep" type="id" />
+    <item name="labCameraSidebar" type="id" />
+    <item name="labCameraControls" type="id" />
+    <item name="labCameraAuthors" type="id" />
+    <item name="labCleaningReminder" type="id" />
+    <item name="labCleaningReminderStart" type="id" />
+    <item name="labCleaningControls" type="id" />
+    <item name="labCleaningCapture" type="id" />
+    <item name="labCleaningRetry" type="id" />
+    <item name="labCleaningBack" type="id" />
+    <item name="labCleaningFinish" type="id" />
+    <item name="labCleaningStatus" type="id" />
+    <item name="labCleaningPrompt" type="id" />
+    <item name="labCleaningProgress" type="id" />
+    <item name="labCleaningItem" type="id" />
+    <item name="labCleaningHint" type="id" />
+</resources>

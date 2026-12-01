@@ -1,0 +1,5 @@
+<resources>
+    <item name="pilot_report_camera" type="layout">@layout/activity_main</item>
+    <item name="tvTitle" type="id" />
+    <item name="tvCityLabel" type="id" />
+</resources>

@@ -20,6 +20,7 @@ class App : Application() {
         }
         PilotDatabase.get(this)
         PhotoHistoryStore.migrateFromLegacyPrefsIfNeeded(this)
+        PhotoHistoryStore.purgeDiscardedLocalPhotos(this)
         if (BuildConfig.FLAVOR == "clean") {
             for (path in PilotDatabase.get(this).photoRecordDao().interruptedPaths())
                 PhotoHistoryStore.holdOrDropPreparation(this, File(path))

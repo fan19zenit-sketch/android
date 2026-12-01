@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [PhotoRecordEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class PilotDatabase : RoomDatabase() {
@@ -37,6 +37,15 @@ abstract class PilotDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE photo_records ADD COLUMN captureBackendUrl TEXT")
             }
         }
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE photo_records ADD COLUMN reportData TEXT")
+                db.execSQL("ALTER TABLE photo_records ADD COLUMN reportDraft TEXT")
+                db.execSQL("ALTER TABLE photo_records ADD COLUMN cleaningSession TEXT")
+                db.execSQL("ALTER TABLE photo_records ADD COLUMN cleaningStep INTEGER")
+            }
+        }
+
         @Volatile
         private var instance: PilotDatabase? = null
 
@@ -47,7 +56,7 @@ abstract class PilotDatabase : RoomDatabase() {
                     PilotDatabase::class.java,
                     "pilot-photo-db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .allowMainThreadQueries()
                     .build()
                     .also { instance = it }

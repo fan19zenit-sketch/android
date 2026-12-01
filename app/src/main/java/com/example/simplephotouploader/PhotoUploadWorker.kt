@@ -117,7 +117,7 @@ object UploadCoordinator {
             }
             PhotoHistoryStore.markSending(applicationContext, item.photoPath)
             updateStatus(applicationContext, R.string.status_sending)
-            val body = PhotoUploadMultipart.build(deviceId, item.id, file, item.photoContext)
+            val body = PhotoUploadMultipart.build(deviceId, item.id, file, item.photoContext, item.reportData)
             try {
                 if (item.photoContext != null) {
                     val client = CookWorkflowClient(backend)
@@ -130,13 +130,21 @@ object UploadCoordinator {
                         continue
                     }
                 }
-                val endpoint = if (item.photoContext != null) "cook-v2/upload" else "upload-v2"
+                val endpoint = when {
+                    item.reportData != null -> "cook-v2/report-upload"
+                    item.photoContext != null -> "cook-v2/upload"
+                    else -> "upload-v2"
+                }
                 PhotoApi.execute(Request.Builder().url("$backend/$endpoint").post(body).build()).use { response ->
                         if (response.code == 202) {
                             val payload = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrNull()
                             val job = payload?.optJSONObject("job")
                             val jobId = job?.optString("job_id").orEmpty()
                             if (jobId.isBlank() || jobId == "null") throw IOException("Missing server acknowledgement")
+                            if (item.reportData != null && (payload?.optBoolean("photoReportStored") != true ||
+                                    payload.optString("clientUploadId") != item.id)) {
+                                throw IOException("Missing report acknowledgement")
+                            }
                             // Commit acknowledgement before cleanup or scheduling other work.
                             dao.acknowledgeUpload(item.photoPath, jobId)
                             item.photoContext?.let { context ->

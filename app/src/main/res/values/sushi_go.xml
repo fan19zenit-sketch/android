@@ -10,6 +10,7 @@
     <color name="photo_panel">#201B20</color>
     <color name="photo_tile">#302930</color>
     <color name="photo_line">#52434E</color>
+    <color name="photo_action_outline">#777378</color>
     <color name="photo_text">#FFF7FB</color>
     <color name="photo_muted">#CBBCC6</color>
     <color name="photo_selected">#4B293E</color>

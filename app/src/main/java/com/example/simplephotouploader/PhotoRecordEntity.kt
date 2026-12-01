@@ -30,4 +30,8 @@ data class PhotoRecordEntity(
     val photoContextAck: String? = null,
     val captureDeviceUuid: String? = null,
     val captureBackendUrl: String? = null,
+    val reportData: String? = null,
+    val reportDraft: String? = null,
+    val cleaningSession: String? = null,
+    val cleaningStep: Int? = null,
 )
