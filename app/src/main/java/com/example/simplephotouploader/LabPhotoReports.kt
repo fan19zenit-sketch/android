@@ -130,14 +130,21 @@ internal class LabReportSession(private val context: Context) {
         return false
     }
 
-    fun cameraState(resetIdleMode: Boolean): ReportCameraState {
+    fun cameraState(
+        resetIdleMode: Boolean,
+        currentCleaningShiftKey: String?,
+        currentCleaningOperatorIds: Set<String>,
+    ): ReportCameraState {
         val allowed = ReportPilotAccess.modes(context)
-        val cleaning = if (LabReportMode.CLEANING in allowed) cleaning() else null
-        val isolated = LabReportMode.CLEANING in allowed && cleaningActive(cleaning)
+        val storedCleaning = if (LabReportMode.CLEANING in allowed) cleaning() else null
+        val cleaning = storedCleaning?.takeIf { it.isCurrent(currentCleaningShiftKey, currentCleaningOperatorIds) }
+        val isolated = LabReportMode.CLEANING in allowed && (cleaning != null ||
+            storedCleaning == null && mode == LabReportMode.CLEANING)
         val waiting = !isolated && waitingForServer(allowed)
         val draft = if (isolated) null else ReportPilotAccess.pendingDraft(context, dao)
-        if (resetIdleMode && !isolated && !waiting && draft == null) mode = LabReportMode.PRODUCT
-        val current = if (cleaning != null) LabReportMode.CLEANING else mode.takeIf { it in allowed } ?: LabReportMode.PRODUCT
+        if (resetIdleMode && storedCleaning == null && !isolated && !waiting && draft == null) mode = LabReportMode.PRODUCT
+        val current = if (isolated) LabReportMode.CLEANING
+            else mode.takeIf { it in allowed && it != LabReportMode.CLEANING } ?: LabReportMode.PRODUCT
         val options = LabReportMode.entries.filter { it == LabReportMode.PRODUCT || it in allowed }
         return ReportCameraState(options, current, cleaning, isolated && cleaningReminderRequired(cleaning), waiting, draft)
     }
@@ -162,10 +169,14 @@ internal class LabReportSession(private val context: Context) {
         val step: Int get() = completed
         val canSkip: Boolean get() = !awaitingDelivery && step < totalSteps && LabCleaningChecklist.isOptional(step)
 
+        fun isCurrent(shiftKey: String?, operatorIds: Set<String>): Boolean =
+            this.shiftKey == shiftKey && operator.id in operatorIds
+
         fun captureJson(): String = reportJson(LabReportMode.CLEANING, operator)
             .put("checklistId", id).put("checklistIndex", step + 1).toString()
     }
 
+    @Synchronized
     fun cleaning(): Cleaning? {
         val data = prefs.getString("cleaning", null)?.let(::JSONObject) ?: return null
         val id = data.getString("id")
@@ -195,11 +206,23 @@ internal class LabReportSession(private val context: Context) {
             totalSteps, lastPhotoStep, captured.size)
     }
 
-    fun cleaningActive(session: Cleaning? = cleaning()): Boolean =
-        session != null || mode == LabReportMode.CLEANING
-
-    fun enterCleaning(): Boolean = prefs.edit().remove("cleaning_paused").remove("cleaning_reminder_seen")
-        .putString("mode", LabReportMode.CLEANING.name).commit()
+    @Synchronized
+    fun enterCleaning(currentShiftKey: String? = null, currentOperatorIds: Set<String> = emptySet()): Boolean {
+        val store = prefs
+        val editor = store.edit().remove("cleaning_paused").remove("cleaning_reminder_seen")
+        if (currentShiftKey != null) {
+            val previous = store.getString("cleaning", null)
+            if (previous != null) {
+                val data = JSONObject(previous)
+                val operator = LabReportPerson.read(data.getJSONObject("operator"))
+                if (data.getString("shift") != currentShiftKey || operator.id !in currentOperatorIds) {
+                    // Preserve the original session and its photos without submitting an incomplete report.
+                    editor.putString(ARCHIVED_CLEANING_PREFIX + data.getString("id"), previous).remove("cleaning")
+                }
+            }
+        }
+        return editor.putString("mode", LabReportMode.CLEANING.name).commit()
+    }
 
     fun cleaningReminderRequired(session: Cleaning? = cleaning()): Boolean =
         mode == LabReportMode.CLEANING && session == null && !prefs.getBoolean("cleaning_reminder_seen", false)
@@ -248,6 +271,7 @@ internal class LabReportSession(private val context: Context) {
     }
 
     private companion object {
+        const val ARCHIVED_CLEANING_PREFIX = "cleaning_archived_"
         const val OPTIONAL_STEPS = "optionalStepsEnabled"
         const val SKIPPED_EXTRAS = "skippedExtras"
     }
