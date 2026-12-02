@@ -179,4 +179,7 @@
     <string name="lab_purchase_exit_keep">Продолжить съёмку</string>
     <string name="lab_purchase_save_error">Не удалось сохранить шаг закупки. Повторите попытку.</string>
     <string name="lab_purchase_shift_changed">Состав смены изменился. Для новых снимков начните закупку заново.</string>
+    <string name="lab_cleaning_optional_title">Дополнительные фото</string>
+    <string name="lab_cleaning_skip">Пропустить</string>
+    <string name="lab_cleaning_review_title">Вечерний фотоотчёт готов</string>
 </resources>

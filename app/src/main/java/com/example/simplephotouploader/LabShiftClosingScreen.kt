@@ -1,14 +1,9 @@
 package com.example.simplephotouploader
 
 import android.app.Activity
-import android.view.LayoutInflater
 import android.view.View
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
-import androidx.core.view.ViewCompat
-import androidx.core.view.updateLayoutParams
 
 /** Renders the closing flow inside the live camera. Report persistence belongs to LabReportSession. */
 internal class LabShiftClosingScreen(private val activity: Activity) {
@@ -21,32 +16,7 @@ internal class LabShiftClosingScreen(private val activity: Activity) {
     private fun getString(id: Int, vararg args: Any): String = activity.getString(id, *args)
 
     fun confirmEntry(onConfirm: () -> Unit) {
-        val body = LayoutInflater.from(activity).inflate(R.layout.lab_cleaning_entry_sheet, null)
-        body.minimumHeight = activity.resources.displayMetrics.heightPixels / 2
-        body.findViewById<View>(R.id.labCleaningEntryContent).updateLayoutParams<FrameLayout.LayoutParams> {
-            val screenWidth = activity.resources.configuration.screenWidthDp
-            width = activity.photoDp(minOf(420, screenWidth - 48))
-        }
-        body.findViewById<TextView>(R.id.labCleaningEntryTitle).apply {
-            setText(R.string.lab_cleaning_entry_title)
-            ViewCompat.setAccessibilityHeading(this, true)
-        }
-        val dialog = AlertDialog.Builder(activity).setView(body).create()
-        body.findViewById<Button>(R.id.labCleaningEntryCancel).apply {
-            stylePhotoButton()
-            minimumHeight = activity.photoDp(54)
-            setOnClickListener { dialog.cancel() }
-        }
-        body.findViewById<Button>(R.id.labCleaningEntryConfirm).apply {
-            setText(R.string.lab_cleaning_entry_start)
-            stylePhotoButton(primary = true)
-            minimumHeight = activity.photoDp(54)
-            setOnClickListener {
-                dialog.dismiss()
-                onConfirm()
-            }
-        }
-        dialog.showPhotoSheet()
+        activity.createPhotoConfirmation(R.string.lab_cleaning_entry_title, onConfirm).showCenteredPhotoDialog()
     }
 
     fun onReminderStart(onStart: () -> Unit) {
@@ -71,20 +41,31 @@ internal class LabShiftClosingScreen(private val activity: Activity) {
             prompt.visibility = View.GONE
             return
         }
-        val step = (cleaning?.step ?: 0).coerceAtMost(LabCleaningChecklist.items.lastIndex)
-        val total = LabCleaningChecklist.items.size
-        findViewById<TextView>(R.id.labCleaningProgress).text = if (awaitingDelivery)
-            getString(R.string.lab_cleaning_delivered, cleaning?.delivered ?: 0, total)
-        else getString(R.string.lab_cleaning_step_number, step + 1, total)
+        val step = (cleaning?.step ?: 0).coerceAtMost(LabCleaningChecklist.totalCount - 1)
+        val optional = LabCleaningChecklist.isOptional(step)
+        val canSkip = cleaning?.canSkip == true
+        findViewById<TextView>(R.id.labCleaningProgress).apply {
+            visibility = if (cleaningReviewDone) View.GONE else View.VISIBLE
+            text = when {
+                awaitingDelivery -> getString(R.string.lab_cleaning_delivered,
+                    cleaning?.delivered ?: 0, cleaning?.expectedPhotos ?: LabCleaningChecklist.mandatoryCount)
+                optional -> getString(R.string.lab_cleaning_optional_title)
+                else -> getString(R.string.lab_cleaning_step_number, step + 1, LabCleaningChecklist.mandatoryCount)
+            }
+        }
         findViewById<View>(R.id.labCleaningCapture).visibility =
             if (cleaningReviewDone || awaitingDelivery) View.INVISIBLE else View.VISIBLE
+        findViewById<View>(R.id.labCleaningSkip).visibility = if (canSkip) View.VISIBLE else View.GONE
         findViewById<View>(R.id.labCleaningRetry).visibility =
-            if (needsAttention) View.VISIBLE else View.GONE
+            if (needsAttention && !canSkip) View.VISIBLE else View.GONE
         findViewById<View>(R.id.labCleaningFinish).visibility = if (cleaningReviewDone) View.VISIBLE else View.GONE
-        findViewById<TextView>(R.id.labCleaningItem).text = if (awaitingDelivery)
-            getString(R.string.lab_cleaning_waiting_title) else LabCleaningChecklist.items[step]
+        findViewById<TextView>(R.id.labCleaningItem).text = when {
+            awaitingDelivery -> getString(R.string.lab_cleaning_waiting_title)
+            cleaningReviewDone -> getString(R.string.lab_cleaning_review_title)
+            else -> LabCleaningChecklist.title(step)
+        }
         findViewById<TextView>(R.id.labCleaningHint).apply {
-            val hint = LabCleaningChecklist.hint(step).takeUnless { awaitingDelivery }
+            val hint = LabCleaningChecklist.hint(step).takeUnless { awaitingDelivery || cleaningReviewDone }
             text = hint
             visibility = if (hint == null) View.GONE else View.VISIBLE
         }

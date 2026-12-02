@@ -16,6 +16,7 @@
     <item name="labCleaningControls" type="id" />
     <item name="labCleaningCapture" type="id" />
     <item name="labCleaningRetry" type="id" />
+    <item name="labCleaningSkip" type="id" />
     <item name="labCleaningBack" type="id" />
     <item name="labCleaningFinish" type="id" />
     <item name="labCleaningStatus" type="id" />

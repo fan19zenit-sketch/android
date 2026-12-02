@@ -18,8 +18,6 @@ import android.widget.TextView
 import androidx.core.widget.doAfterTextChanged
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.widget.AppCompatButton
-import androidx.core.widget.TextViewCompat
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.core.*
@@ -74,6 +72,13 @@ class MainActivity : AppCompatActivity() {
     private var botRosterCapabilityChecked = false
     private var cookPanelKey = ""
     private val reports by lazy { LabReportSession(applicationContext) }
+    private val purchases by lazy { LabPurchaseSession(applicationContext) }
+    private val purchaseScreen by lazy { LabPurchaseScreen(this) }
+    private var purchaseState: LabPurchaseDraft? = null
+    private var renderedPurchase: LabPurchaseDraft? = null
+    private val purchaseBack = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = confirmPurchaseExit()
+    }
     private var reportPilotEnabled = false
     private var lastPromptedReportId: String? = null
     private var renderedReportState: ReportCameraState? = null
@@ -121,7 +126,10 @@ class MainActivity : AppCompatActivity() {
         statusText = findViewById(R.id.statusText)
         if (BuildConfig.FLAVOR == "clean") statusText.doAfterTextChanged {
             statusText.visibility = if (it.isNullOrEmpty() || it.toString() == getString(R.string.camera_ready)) View.GONE else View.VISIBLE
-            if (reportPilotEnabled) shiftClosingScreen.renderStatus(it)
+            if (reportPilotEnabled) {
+                shiftClosingScreen.renderStatus(it)
+                purchaseScreen.renderStatus(it)
+            }
         }
         captureButton = findViewById(R.id.captureButton)
         settingsButton = findViewById(R.id.settingsButton)
@@ -155,7 +163,10 @@ class MainActivity : AppCompatActivity() {
         if (reportPilotEnabled) {
             findViewById<View>(R.id.labCleaningCapture).setOnClickListener { takePhoto() }
             setupCleaningButtons()
+            purchaseScreen.bind(::takePhoto, ::submitPurchase, ::confirmPurchaseExit)
+            purchaseScreen.restoreSetup(savedInstanceState)
             onBackPressedDispatcher.addCallback(this, cleaningBack)
+            onBackPressedDispatcher.addCallback(this, purchaseBack)
             resetIdleReportMode = savedInstanceState == null
         }
     }
@@ -231,7 +242,18 @@ class MainActivity : AppCompatActivity() {
                 .collect { (queue, revision) ->
                     val nextReport = if (reportPilotEnabled && !reportActionRunning) {
                         val reset = resetIdleReportMode
-                        withContext(Dispatchers.IO) { reports.cameraState(reset) }
+                        val activeShift = usableShift(scopedBinding(), Instant.now())
+                        val closingKey = activeShift?.let(::cleaningShiftKey)
+                        val operatorIds = activeShift?.shift?.operators?.toSet().orEmpty()
+                        val shiftKey = currentPurchaseShift()?.let { purchaseShiftKey(applicationContext, it) }
+                        withContext(Dispatchers.IO) {
+                            val state = reports.cameraState(reset, closingKey, operatorIds)
+                            val purchase = if (shiftKey != null && LabReportMode.PURCHASE in state.options &&
+                                !state.cleaningActive && !state.waitingForServer && state.draft == null) {
+                                purchases.active(shiftKey)
+                            } else null
+                            state to purchase
+                        }
                     } else null
                     if (revision != reportRefresh.value) return@collect
                     if (cameraQueue != queue) {
@@ -240,8 +262,10 @@ class MainActivity : AppCompatActivity() {
                     }
                     if (nextReport != null && !reportActionRunning) {
                         resetIdleReportMode = false
-                        reportState = nextReport
-                        renderReportControls(nextReport)
+                        val (state, purchase) = nextReport
+                        reportState = state
+                        purchaseState = purchase
+                        renderReportControls(state, purchase)
                         setCaptureEnabled(imageCapture != null && !captures.busy)
                         if (captureAfterReportRefresh) {
                             captureAfterReportRefresh = false
@@ -264,6 +288,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(PROMPTED_REPORT_KEY, lastPromptedReportId)
+        if (reportPilotEnabled) purchaseScreen.saveSetup(outState)
     }
 
     override fun onPause() {
@@ -274,6 +299,7 @@ class MainActivity : AppCompatActivity() {
         refreshJob?.cancel()
         cameraQueueJob?.cancel()
         reportState = null
+        purchaseState = null
         captureAfterReportRefresh = false
         botRosterJob?.cancel()
         cookRefreshJob?.cancel()
@@ -283,6 +309,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (reportPilotEnabled) purchaseScreen.dismissDialog()
         scope.cancel()
         super.onDestroy()
     }
@@ -326,7 +353,12 @@ class MainActivity : AppCompatActivity() {
             if (!ReportPilotAccess.allowed(this)) return
             reportState ?: return
         } else null
-        val reportMode = report?.mode ?: LabReportMode.PRODUCT
+        val purchase = purchaseState
+        val reportMode = if (purchase != null) LabReportMode.PURCHASE else report?.mode ?: LabReportMode.PRODUCT
+        val purchaseCapture = purchase?.let { draft ->
+            if (!purchaseScreen.canCapture(draft)) return
+            draft.capture(false)
+        }
         if (reportMode != LabReportMode.PRODUCT && reportMode !in ReportPilotAccess.modes(this)) return
         if (reportMode == LabReportMode.CLEANING) {
             val session = report?.cleaning
@@ -365,11 +397,17 @@ class MainActivity : AppCompatActivity() {
                 showShiftRequired()
                 return
             } else {
+                if (purchase != null && (purchase.shiftKey != purchaseShiftKey(applicationContext, snapshot) ||
+                        purchase.responsible.id !in purchaseMemberIds(snapshot))) {
+                    captures.finish(captureId)
+                    refreshReportState()
+                    showShiftRequired()
+                    return
+                }
                 if (reportMode == LabReportMode.CLEANING) {
                     val operatorIds = snapshot.shift.operators.toSet()
-                    val shiftKey = listOf(CookLocalSession.identity(applicationContext),
-                        snapshot.shift.operationalDate, snapshot.shift.id).joinToString("|")
-                    val current = report?.cleaning?.takeIf { it.shiftKey == shiftKey && it.operator.id in operatorIds }
+                    val shiftKey = cleaningShiftKey(snapshot)
+                    val current = report?.cleaning?.takeIf { it.isCurrent(shiftKey, operatorIds) }
                     if (current == null) {
                         captures.finish(captureId)
                         val operators = snapshot.employees.filter { it.id in operatorIds }.map { LabReportPerson(it.id, it.displayName) }
@@ -434,9 +472,26 @@ class MainActivity : AppCompatActivity() {
         val folder = File(filesDir, "photos").apply { mkdirs() }
         val cleanCapture = BuildConfig.FLAVOR == "clean"
         val file = File(folder, (if (cleanCapture) CaptureJpeg.PREFIX else "IMG_") + captureId + ".jpg")
+        // A late CameraX callback must not create an orphan in the directory that startup recovers.
+        val cameraFile = if (purchaseCapture != null) File(cacheDir, "purchase-$captureId.jpg") else file
+        val purchaseStagingDone = if (purchaseCapture != null) CompletableDeferred<Unit>() else null
         val watchdog = App.ioScope.launch {
             delay(30_000)
             withContext(Dispatchers.Main) {
+                purchaseStagingDone?.let { staging ->
+                    timedOut.set(true)
+                    withContext(Dispatchers.IO) {
+                        // Keep the shutter locked until the now-invalid purchase position can be retried.
+                        staging.await()
+                        try {
+                            PhotoHistoryStore.holdOrDropPreparation(applicationContext, file)
+                        } catch (error: Exception) {
+                            Log.e("Camera", "Could not discard timed-out purchase capture", error)
+                        } finally {
+                            cameraFile.delete()
+                        }
+                    }
+                }
                 if (captures.finish(captureId)) {
                     timedOut.set(true)
                     reserved?.let { cookSelection.finish(it, false) }
@@ -451,25 +506,59 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        fun discardFailedPurchaseCapture() {
+            if (timedOut.get()) {
+                App.ioScope.launch { cameraFile.delete() }
+                return
+            }
+            watchdog.cancel()
+            App.ioScope.launch {
+                try {
+                    PhotoHistoryStore.holdOrDropPreparation(applicationContext, file)
+                } catch (error: Exception) {
+                    Log.e("Camera", "Could not discard failed purchase capture", error)
+                } finally {
+                    cameraFile.delete()
+                    reserved?.let { cookSelection.finish(it, false) }
+                    val released = captures.finish(captureId)
+                    withContext(Dispatchers.Main) {
+                        if (released && !isDestroyed) {
+                            statusText.setText(R.string.camera_save_error)
+                            refreshReportState()
+                        }
+                    }
+                }
+            }
+        }
         val shutterRotation = physicalRotation ?: previewView.display?.rotation ?: Surface.ROTATION_0
         App.ioScope.launch(Dispatchers.Main.immediate) {
             try {
-                val stagedId = if (cleanCapture) withContext(Dispatchers.IO) {
-                    PhotoHistoryStore.addQueued(applicationContext, file.absolutePath, capturedAt, frozenContext,
-                        frozenDevice.takeIf { frozenContext != null }, frozenBackend.takeIf { frozenContext != null },
-                        locallyPreparing = true, reportDraft = frozenReportDraft,
-                        reportData = frozenCleaning?.captureJson())
-                } else null
+                val stagedId = try {
+                    if (cleanCapture) withContext(Dispatchers.IO) {
+                        PhotoHistoryStore.addQueued(applicationContext, file.absolutePath, capturedAt, frozenContext,
+                            frozenDevice.takeIf { frozenContext != null }, frozenBackend.takeIf { frozenContext != null },
+                            locallyPreparing = true, reportDraft = frozenReportDraft,
+                            reportData = frozenCleaning?.captureJson(), labPurchase = purchaseCapture)
+                    } else null
+                } finally {
+                    purchaseStagingDone?.complete(Unit)
+                }
                 if (cleanCapture) {
                     check(!timedOut.get() && !isDestroyed && !isFinishing &&
                         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
                     camera.targetRotation = shutterRotation
                 }
-                camera.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(),
+                camera.takePicture(ImageCapture.OutputFileOptions.Builder(cameraFile).build(),
                     ContextCompat.getMainExecutor(this@MainActivity), object : ImageCapture.OnImageSavedCallback {
                         override fun onError(error: ImageCaptureException) {
+                            if (purchaseCapture != null) {
+                                discardFailedPurchaseCapture()
+                                return
+                            }
                             watchdog.cancel()
-                            if (cleanCapture) App.ioScope.launch { PhotoHistoryStore.holdOrDropPreparation(applicationContext, file) }
+                            if (cleanCapture) App.ioScope.launch {
+                                PhotoHistoryStore.holdOrDropPreparation(applicationContext, file)
+                            }
                             if (!timedOut.get()) RemoteSupport.event(applicationContext, "camera_capture_error")
                             reserved?.let { cookSelection.finish(it, false) }
                             if (captures.finish(captureId) && !isDestroyed) {
@@ -478,19 +567,30 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                         override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                            if (purchaseCapture != null && timedOut.get()) {
+                                App.ioScope.launch { cameraFile.delete() }
+                                return
+                            }
                             watchdog.cancel()
                             // Application scope survives screen rotation while persisting the capture.
                             App.ioScope.launch {
                                 try {
                                     if (stagedId != null) {
                                         try {
+                                            if (purchaseCapture != null) {
+                                                check(cameraFile.renameTo(file)) { "Could not store purchase image" }
+                                            }
                                             CaptureJpeg.prepare(file)
                                             PhotoHistoryStore.finishPreparation(applicationContext, file.absolutePath, stagedId,
                                                 getString(R.string.camera_late_capture).takeIf { timedOut.get() },
                                                 needsReportForm = frozenReportDraft != null, cleaning = frozenCleaning)
                                         } catch (error: Exception) {
-                                            if (frozenCleaning != null) PhotoHistoryStore.holdOrDropPreparation(applicationContext, file)
-                                            else PhotoHistoryStore.markError(applicationContext, file.absolutePath, getString(R.string.camera_save_error))
+                                            if (frozenCleaning != null || purchaseCapture != null) {
+                                                PhotoHistoryStore.holdOrDropPreparation(applicationContext, file)
+                                            } else {
+                                                PhotoHistoryStore.markError(applicationContext, file.absolutePath,
+                                                    getString(R.string.camera_save_error))
+                                            }
                                             throw error
                                         }
                                     } else if (timedOut.get()) {
@@ -508,7 +608,7 @@ class MainActivity : AppCompatActivity() {
                                     }
                                     if (!timedOut.get()) {
                                         reserved?.let { cookSelection.finish(it, true) }
-                                        if (frozenReportDraft == null) {
+                                        if (frozenReportDraft == null && purchaseCapture == null) {
                                             PhotoUploadWorker.enqueue(applicationContext)
                                             UploadCoordinator.kick(applicationContext)
                                         }
@@ -516,7 +616,7 @@ class MainActivity : AppCompatActivity() {
                                     withContext(Dispatchers.Main) {
                                         if (!isDestroyed) {
                                             statusText.setText(if (timedOut.get()) R.string.camera_late_capture else R.string.camera_saved)
-                                            if (reportPilotEnabled) refreshReportState()
+                                            if (reportPilotEnabled && purchaseCapture == null) refreshReportState()
                                         }
                                     }
                                 } catch (error: Exception) {
@@ -527,17 +627,27 @@ class MainActivity : AppCompatActivity() {
                                         if (!isDestroyed) statusText.setText(R.string.camera_save_error)
                                     }
                                 } finally {
+                                    if (purchaseCapture != null) cameraFile.delete()
                                     captures.finish(captureId)
                                     withContext(Dispatchers.Main) {
-                                        if (!isDestroyed) setCaptureEnabled(imageCapture != null && !captures.busy)
+                                        if (!isDestroyed) {
+                                            setCaptureEnabled(imageCapture != null && !captures.busy)
+                                            if (purchaseCapture != null && reportPilotEnabled) refreshReportState()
+                                        }
                                     }
                                 }
                             }
                         }
                     })
             } catch (error: Exception) {
+                if (purchaseCapture != null) {
+                    discardFailedPurchaseCapture()
+                    return@launch
+                }
                 watchdog.cancel()
-                if (cleanCapture) App.ioScope.launch { PhotoHistoryStore.holdOrDropPreparation(applicationContext, file) }
+                if (cleanCapture) App.ioScope.launch {
+                    PhotoHistoryStore.holdOrDropPreparation(applicationContext, file)
+                }
                 reserved?.let { cookSelection.finish(it, false) }
                 captures.finish(captureId)
                 setCaptureEnabled(imageCapture != null && !captures.busy)
@@ -838,50 +948,40 @@ class MainActivity : AppCompatActivity() {
         startActivity(LabReportFormActivity.intent(this, row.id))
     }
 
-    private fun renderReportControls(state: ReportCameraState) {
+    private fun renderReportControls(state: ReportCameraState, purchase: LabPurchaseDraft?) {
         val strip = findViewById<LinearLayout>(R.id.labReportModes) ?: return
         val tip = findViewById<TextView>(R.id.labReportStep)
         val draft = state.draft
-        if (draft != null && draft.id != lastPromptedReportId &&
+        if (purchase == null && draft != null && draft.id != lastPromptedReportId &&
             lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
             openReportForm(draft)
         }
-        if (state == renderedReportState) return
+        if (purchase == null && !state.cleaningActive && !state.waitingForServer && draft == null) {
+            val shiftKey = currentPurchaseShift()?.let { purchaseShiftKey(applicationContext, it) }
+            if (shiftKey != null && purchaseScreen.consumeSetupRestore(shiftKey)) beginPurchase()
+        }
+        if (state == renderedReportState && purchase == renderedPurchase) return
         renderedReportState = state
-        showCleaningScreen(state.cleaningActive, strip)
+        renderedPurchase = purchase
+        showReportScreen(state.cleaningActive, purchase != null, strip)
         shiftClosingScreen.render(state.cleaningActive, state.reminder, state.cleaning, statusText.text)
-        if (state.cleaningActive) return
+        purchaseScreen.render(purchase, statusText.text)
+        if (state.cleaningActive || purchase != null) return
 
-        strip.removeAllViews()
-        val options = state.options
-        options.forEachIndexed { index, option ->
-            val button = AppCompatButton(this).apply {
-                text = option.label
-                maxLines = 1
-                TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 12, 14, 1,
-                    android.util.TypedValue.COMPLEX_UNIT_SP)
-                gravity = android.view.Gravity.CENTER
-                stylePhotoButton()
-                setBackgroundResource(R.drawable.lab_report_mode_background)
-                setPadding(photoDp(1), photoDp(4), photoDp(1), photoDp(4))
-                isSelected = option == state.mode
-                setOnClickListener {
-                    if (captures.busy || reportState != state ||
-                        (option != LabReportMode.PRODUCT && option !in ReportPilotAccess.modes(this@MainActivity))) return@setOnClickListener
-                    if (draft != null) openReportForm(draft)
-                    else if (!state.waitingForServer) {
-                        if (option == LabReportMode.CLEANING) {
-                            confirmCleaningEntry()
-                        } else {
-                            reports.mode = if (option == state.mode) LabReportMode.PRODUCT else option
-                            refreshReportState()
-                        }
+        strip.renderLabReportModes(state.options, state.mode) { option ->
+            if (captures.busy || reportState != state ||
+                (option != LabReportMode.PRODUCT && option !in ReportPilotAccess.modes(this))) return@renderLabReportModes
+            if (draft != null) openReportForm(draft)
+            else if (!state.waitingForServer) {
+                when (option) {
+                    LabReportMode.CLEANING -> confirmCleaningEntry()
+                    LabReportMode.PURCHASE -> purchaseScreen.confirmStart(::beginPurchase)
+                    else -> {
+                        reports.mode = if (option == state.mode) LabReportMode.PRODUCT else option
+                        refreshReportState()
                     }
                 }
             }
-            strip.addView(button, LinearLayout.LayoutParams(0, photoDp(48), 1f).apply {
-                if (index > 0) marginStart = photoDp(6)
-            })
         }
         val message = when {
             draft != null -> "Заполните отчёт о последнем снимке"
@@ -892,20 +992,110 @@ class MainActivity : AppCompatActivity() {
         tip.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
     }
 
+    private fun currentPurchaseShift(): CachedCookShift? =
+        if (cookMode && LabReportMode.PURCHASE in ReportPilotAccess.modes(this) && !needsRosterReview())
+            usableShift(scopedBinding(), Instant.now()) else null
+
+    private fun purchaseMemberIds(snapshot: CachedCookShift) =
+        (snapshot.shift.cooks + snapshot.shift.operators + snapshot.shift.assistants + snapshot.shift.trainees).toSet()
+
+    private fun beginPurchase() {
+        val state = reportState ?: return
+        if (captures.busy || reportActionRunning || purchaseState != null || state.cleaningActive ||
+            state.waitingForServer || state.draft != null) return
+        val snapshot = currentPurchaseShift()
+        if (snapshot == null) {
+            showShiftRequired()
+            return
+        }
+        val allowed = purchaseMemberIds(snapshot)
+        val people = snapshot.employees.filter { it.id in allowed && !CookEmployeeLabels.ambiguous(it, snapshot.employees) }
+        if (people.isEmpty()) {
+            showShiftRequired()
+            return
+        }
+        val shiftKey = purchaseShiftKey(applicationContext, snapshot)
+        purchaseScreen.chooseSetup(
+            shiftKey,
+            people.map { LabReportPerson(it.id, it.displayName) },
+            people.map { CookEmployeeLabels.label(it, snapshot.employees) },
+        ) { amount, count, goods, responsible, complete ->
+            val current = currentPurchaseShift()
+            if (current == null || purchaseShiftKey(applicationContext, current) != shiftKey ||
+                responsible.id !in purchaseMemberIds(current)) {
+                purchaseScreen.dismissDialog()
+                showShiftRequired()
+                complete(false)
+            } else {
+                runReportAction(errorRes = R.string.lab_purchase_save_error, onResult = complete) {
+                    purchases.start(shiftKey, responsible, count, goods, amount).also { saved ->
+                        if (saved) reports.mode = LabReportMode.PRODUCT
+                    }
+                }
+            }
+        }
+    }
+
+    private fun submitPurchase() {
+        if (captures.busy) return
+        val purchase = purchaseState?.takeIf { it.canSubmit } ?: return
+        val shift = currentPurchaseShift() ?: return
+        val key = purchaseShiftKey(applicationContext, shift)
+        if (purchase.shiftKey != key || purchase.responsible.id !in purchaseMemberIds(shift)) return
+        runReportAction(errorRes = R.string.lab_purchase_save_error, onSaved = {
+            PhotoUploadWorker.enqueue(applicationContext)
+            UploadCoordinator.kick(applicationContext)
+            android.widget.Toast.makeText(this, R.string.lab_purchase_queued, android.widget.Toast.LENGTH_SHORT).show()
+        }) {
+            purchases.submit(key, purchase.id).also { saved ->
+                if (saved) reports.mode = LabReportMode.PRODUCT
+            }
+        }
+    }
+
+    private fun confirmPurchaseExit() {
+        if (captures.busy) return
+        val purchase = purchaseState ?: return
+        purchaseScreen.confirmExit {
+            val shift = currentPurchaseShift() ?: return@confirmExit
+            val key = purchaseShiftKey(applicationContext, shift)
+            if (purchase.shiftKey != key) return@confirmExit
+            runReportAction(errorRes = R.string.lab_purchase_save_error) {
+                purchases.cancel(key, purchase.id).also { saved ->
+                    if (saved) reports.mode = LabReportMode.PRODUCT
+                }
+            }
+        }
+    }
+
+    private fun cleaningShiftKey(snapshot: CachedCookShift) = listOf(
+        CookLocalSession.identity(applicationContext), snapshot.shift.operationalDate, snapshot.shift.id,
+    ).joinToString("|")
+
     private fun confirmCleaningEntry() {
         if (LabReportMode.CLEANING !in ReportPilotAccess.modes(this)) return
         shiftClosingScreen.confirmEntry {
-            if (LabReportMode.CLEANING in ReportPilotAccess.modes(this)) runReportAction { reports.enterCleaning() }
+            if (LabReportMode.CLEANING in ReportPilotAccess.modes(this)) {
+                val snapshot = usableShift(scopedBinding(), Instant.now())
+                val shiftKey = snapshot?.let(::cleaningShiftKey)
+                val operatorIds = snapshot?.shift?.operators?.toSet().orEmpty()
+                runReportAction { reports.enterCleaning(shiftKey, operatorIds) }
+            }
         }
     }
 
     private fun setupCleaningButtons() {
         shiftClosingScreen.onReminderStart { runReportAction { reports.acknowledgeCleaningReminder() } }
-        fun action(id: Int, onClick: () -> Unit) {
+        fun action(id: Int, primary: Boolean = false, onClick: () -> Unit) {
             findViewById<Button>(id).apply {
-                textSize = 14f
-                stylePhotoButton()
-                setBackgroundResource(R.drawable.lab_report_mode_background)
+                textSize = 13f
+                setSingleLine(false)
+                minimumWidth = maxOf(minimumWidth, photoDp(48))
+                stylePhotoButton(primary)
+                if (primary) {
+                    val inset = photoDp(3)
+                    background = android.graphics.drawable.InsetDrawable(background, 0, inset, 0, inset)
+                } else setBackgroundResource(R.drawable.lab_report_mode_background)
                 setPadding(photoDp(10), photoDp(4), photoDp(10), photoDp(4))
                 setOnClickListener {
                     if (captures.busy || reportState == null) return@setOnClickListener
@@ -923,7 +1113,8 @@ class MainActivity : AppCompatActivity() {
                 true
             }
         }
-        action(R.id.labCleaningFinish) {
+        action(R.id.labCleaningSkip) { runReportAction { reports.skipCleaningPhoto() } }
+        action(R.id.labCleaningFinish, primary = true) {
             runReportAction(onSaved = {
                 PhotoUploadWorker.enqueue(applicationContext)
                 UploadCoordinator.kick(applicationContext)
@@ -931,8 +1122,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun runReportAction(resumeCapture: Boolean = false, onSaved: () -> Unit = {}, action: () -> Boolean) {
-        if (reportActionRunning || !ReportPilotAccess.allowed(this)) return
+    private fun runReportAction(
+        resumeCapture: Boolean = false,
+        onSaved: () -> Unit = {},
+        errorRes: Int = R.string.lab_cleaning_save_error,
+        onResult: (Boolean) -> Unit = {},
+        action: () -> Boolean,
+    ) {
+        if (reportActionRunning || !ReportPilotAccess.allowed(this)) {
+            onResult(false)
+            return
+        }
         reportActionRunning = true
         refreshReportState()
         scope.launch {
@@ -949,8 +1149,8 @@ class MainActivity : AppCompatActivity() {
             if (saved) {
                 captureAfterReportRefresh = resumeCapture && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
                 onSaved()
-            } else android.widget.Toast.makeText(this@MainActivity, R.string.lab_cleaning_save_error,
-                android.widget.Toast.LENGTH_SHORT).show()
+            } else android.widget.Toast.makeText(this@MainActivity, errorRes, android.widget.Toast.LENGTH_SHORT).show()
+            onResult(saved)
             refreshReportState()
         }
     }
@@ -961,9 +1161,10 @@ class MainActivity : AppCompatActivity() {
         setCaptureEnabled(imageCapture != null && !captures.busy)
     }
 
-    private fun showCleaningScreen(active: Boolean, strip: View) {
-        cleaningBack.isEnabled = active
-        val regularVisibility = if (active) View.GONE else View.VISIBLE
+    private fun showReportScreen(cleaning: Boolean, purchase: Boolean, strip: View) {
+        cleaningBack.isEnabled = cleaning
+        purchaseBack.isEnabled = purchase
+        val regularVisibility = if (cleaning || purchase) View.GONE else View.VISIBLE
         strip.visibility = regularVisibility
         val mainControls = findViewById<View>(R.id.labCameraSidebar) ?: findViewById(R.id.labCameraControls)
         mainControls.visibility = regularVisibility
@@ -974,7 +1175,8 @@ class MainActivity : AppCompatActivity() {
         captureButton.isEnabled = enabled && (!reportPilotEnabled || reportState?.waitingForServer == false)
         if (reportPilotEnabled) {
             findViewById<View>(R.id.labCleaningCapture).isEnabled = enabled && reportState?.cleaningActive == true
-            for (id in listOf(R.id.labCleaningRetry, R.id.labCleaningFinish)) {
+            purchaseScreen.setReady(enabled && reportState != null, captures.busy || reportActionRunning)
+            for (id in listOf(R.id.labCleaningRetry, R.id.labCleaningSkip, R.id.labCleaningFinish)) {
                 findViewById<View>(id).isEnabled = !captures.busy && reportState != null
             }
         }
@@ -990,7 +1192,7 @@ class MainActivity : AppCompatActivity() {
         .put("branch", binding.branchRef).put("revision", binding.revision).toString()
 
     private fun maybePromptForShift() {
-        if (reportPilotEnabled && cleaningBack.isEnabled) return
+        if (reportPilotEnabled && (cleaningBack.isEnabled || purchaseBack.isEnabled)) return
         val binding = scopedBinding()
         val timezone = binding?.timezone ?: return
         val now = if (BuildConfig.BUILD_TYPE == "preview" && intent.hasExtra("test_shift_clock_ms"))

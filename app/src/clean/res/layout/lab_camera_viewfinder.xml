@@ -16,13 +16,13 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|center_horizontal"
-        android:layout_marginHorizontal="14dp"
+        android:layout_marginHorizontal="12dp"
         android:layout_marginTop="12dp"
         android:accessibilityLiveRegion="polite"
         android:background="@drawable/lab_cleaning_prompt_background"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:paddingHorizontal="14dp"
+        android:paddingHorizontal="10dp"
         android:paddingVertical="8dp"
         android:screenReaderFocusable="true"
         android:visibility="gone">
@@ -35,20 +35,21 @@
             android:gravity="center"
             android:includeFontPadding="false"
             android:textColor="@color/lab_cleaning_progress_text"
-            android:textSize="16sp" />
+            android:textSize="13sp" />
 
-        <TextView
+        <com.example.simplephotouploader.LabCleaningTitleView
             android:id="@id/labCleaningItem"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="3dp"
             android:breakStrategy="balanced"
+            android:hyphenationFrequency="none"
             android:fontFamily="@font/manrope_heading"
             android:gravity="center"
             android:includeFontPadding="false"
             android:maxWidth="328dp"
             android:textColor="@color/photo_text"
-            android:textSize="24sp" />
+            android:textSize="18sp" />
 
         <TextView
             android:id="@id/labCleaningHint"
@@ -89,29 +90,36 @@
             android:textSize="14sp"
             android:visibility="gone" />
 
-        <LinearLayout
+        <com.example.simplephotouploader.LabCleaningButtonLayout
             android:layout_width="match_parent"
-            android:layout_height="64dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_height="wrap_content"
+            android:minHeight="64dp">
 
             <FrameLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1">
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content">
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@id/labCleaningRetry"
                     android:layout_width="wrap_content"
-                    android:layout_height="48dp"
+                    android:layout_height="wrap_content"
                     android:layout_gravity="start|center_vertical"
                     android:text="@string/lab_cleaning_retry"
+                    android:visibility="gone" />
+
+                <androidx.appcompat.widget.AppCompatButton
+                    android:id="@id/labCleaningSkip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="start|center_vertical"
+                    android:text="@string/lab_cleaning_skip"
                     android:visibility="gone" />
             </FrameLayout>
 
             <FrameLayout
-                android:layout_width="92dp"
-                android:layout_height="match_parent">
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="76dp">
 
                 <androidx.appcompat.widget.AppCompatImageButton
                     android:id="@id/labCleaningCapture"
@@ -124,21 +132,21 @@
 
                 <androidx.appcompat.widget.AppCompatButton
                     android:id="@id/labCleaningFinish"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
                     android:layout_gravity="center"
+                    android:minWidth="76dp"
                     android:text="@string/lab_cleaning_finish"
                     android:visibility="gone" />
             </FrameLayout>
 
             <FrameLayout
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1">
-
-            </FrameLayout>
-        </LinearLayout>
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content" />
+        </com.example.simplephotouploader.LabCleaningButtonLayout>
     </LinearLayout>
+
+    <include layout="@layout/lab_camera_purchase" />
 
     <include layout="@layout/lab_cleaning_reminder" />
 </FrameLayout>
