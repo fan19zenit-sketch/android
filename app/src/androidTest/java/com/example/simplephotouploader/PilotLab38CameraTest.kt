@@ -53,7 +53,9 @@ class PilotLab38CameraTest {
 
     @Test fun pizzaPurchasePersistsReceiptAndOnePosition() = verifyPurchase(pizza = true, count = 1)
 
-    @Test fun optionalCleaningQueuesOnlyTakenPhotos() = verifyCleaning(optional = true)
+    @Test fun optionalCleaningQueuesOnlyTakenPhotos() = verifyCleaning(optional = true, capturedExtras = setOf(2, 5))
+
+    @Test fun allOptionalCleaningPhotosCanBeSkipped() = verifyCleaning(optional = true)
 
     @Test fun unadvertisedExtensionsStayOff() = verifyCleaning(optional = false)
 
@@ -133,7 +135,7 @@ class PilotLab38CameraTest {
         }
     }
 
-    private fun verifyCleaning(optional: Boolean) {
+    private fun verifyCleaning(optional: Boolean, capturedExtras: Set<Int> = emptySet()) {
         val modes = setOf("cleaning", "waste", "preparation") + if (optional) setOf("purchase") else emptySet()
         prepare(pizza = false, modes = modes, optional = optional)
         val reports = LabReportSession(context)
@@ -150,14 +152,12 @@ class PilotLab38CameraTest {
                 onView(withId(R.id.labCleaningCapture)).perform(click())
             }
 
-            val expected = (1..20).toMutableList()
+            val expected = (1..20).toList() + capturedExtras.sorted().map { 20 + it }
             if (optional) {
                 for (slot in 1..5) {
-                    val take = slot == 2 || slot == 5
-                    val action = if (take) R.id.labCleaningCapture else R.id.labCleaningSkip
+                    val action = if (slot in capturedExtras) R.id.labCleaningCapture else R.id.labCleaningSkip
                     await("optional slot $slot") { enabled(action) && visible("Дополнительное фото $slot") }
                     onView(withId(action)).perform(click())
-                    if (take) expected += 20 + slot
                 }
             }
             await("cleaning ready") { enabled(R.id.labCleaningFinish) }
@@ -165,6 +165,7 @@ class PilotLab38CameraTest {
             val cleaning = checkNotNull(reports.cleaning())
             assertEquals(if (optional) 25 else 20, cleaning.totalSteps)
             assertEquals(expected.size, cleaning.expectedPhotos)
+            assertEquals(expected.last(), cleaning.lastPhotoStep)
             onView(withId(R.id.labCleaningFinish)).perform(click())
             await("captured cleaning photos released") {
                 dao.getCleaningPhotos(cleaning.id).let { it.size == expected.size && it.all(::isPersistedForDelivery) }
