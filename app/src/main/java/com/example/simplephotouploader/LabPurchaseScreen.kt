@@ -40,6 +40,7 @@ internal class LabPurchaseScreen(private val activity: MainActivity) {
     private var restoreSetupOnResume = false
 
     private data class SetupInput(
+        val shiftKey: String,
         val amount: String = "",
         val count: String = "",
         val goods: String = "",
@@ -116,13 +117,14 @@ internal class LabPurchaseScreen(private val activity: MainActivity) {
     }
 
     fun chooseSetup(
+        shiftKey: String,
         people: List<LabReportPerson>,
         labels: List<String>,
         onAccept: (amount: String, count: Int, goods: String, responsible: LabReportPerson, complete: (Boolean) -> Unit) -> Unit,
     ) {
         if (dialog?.isShowing == true || people.isEmpty()) return
         require(people.size == labels.size)
-        val initial = setupInput ?: SetupInput()
+        val initial = setupInput?.takeIf { it.shiftKey == shiftKey } ?: SetupInput(shiftKey)
         var selected = people.indexOfFirst { it.id == initial.responsibleId }
         setupInput = initial.copy(responsibleId = people.getOrNull(selected)?.id)
 
@@ -272,6 +274,7 @@ internal class LabPurchaseScreen(private val activity: MainActivity) {
     fun saveSetup(outState: Bundle) {
         val input = setupInput ?: return
         outState.putBundle(SETUP_STATE, Bundle().apply {
+            putString("shiftScope", input.shiftKey)
             putString("amount", input.amount)
             putString("count", input.count)
             putString("goods", input.goods)
@@ -281,14 +284,17 @@ internal class LabPurchaseScreen(private val activity: MainActivity) {
 
     fun restoreSetup(savedInstanceState: Bundle?) {
         val setup = savedInstanceState?.getBundle(SETUP_STATE) ?: return
-        setupInput = SetupInput(setup.getString("amount").orEmpty(), setup.getString("count").orEmpty(),
+        val shiftKey = setup.getString("shiftScope")?.takeIf { it.isNotBlank() } ?: return
+        setupInput = SetupInput(shiftKey, setup.getString("amount").orEmpty(), setup.getString("count").orEmpty(),
             setup.getString("goods").orEmpty(), setup.getString("responsible"))
         restoreSetupOnResume = true
     }
 
-    fun consumeSetupRestore(): Boolean {
-        val restore = restoreSetupOnResume && draft == null
+    fun consumeSetupRestore(shiftKey: String): Boolean {
+        if (!restoreSetupOnResume) return false
         restoreSetupOnResume = false
+        val restore = draft == null && setupInput?.shiftKey == shiftKey
+        if (!restore) setupInput = null
         return restore
     }
 
