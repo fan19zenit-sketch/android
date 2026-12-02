@@ -18,6 +18,16 @@ class ReportModesTest {
         assertEquals(forms + LabReportMode.CLEANING, ReportPilotAccess.modesFrom(caps, pizza = false))
     }
 
+    @Test fun purchaseRequiresAnExplicitOfferOnEitherPhone() {
+        val legacy = ready.copy(photoReports = true)
+        assertEquals(forms + LabReportMode.CLEANING, ReportPilotAccess.modesFrom(legacy, pizza = false))
+        assertEquals(forms, ReportPilotAccess.modesFrom(legacy, pizza = true))
+        val current = legacy.copy(photoReportModes = setOf("purchase", "cleaning"))
+        assertEquals(setOf(LabReportMode.PURCHASE, LabReportMode.CLEANING),
+            ReportPilotAccess.modesFrom(current, pizza = false))
+        assertEquals(setOf(LabReportMode.PURCHASE), ReportPilotAccess.modesFrom(current, pizza = true))
+    }
+
     @Test fun emptyListOverridesOldFlagAndMissingAttributionDisablesReports() {
         val caps = ready.copy(photoReports = true, photoReportModes = emptySet())
         assertEquals(emptySet<LabReportMode>(), ReportPilotAccess.modesFrom(caps, pizza = false))

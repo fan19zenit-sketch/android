@@ -6,6 +6,7 @@ import org.json.JSONObject
 internal object ReportPilotAccess {
     private const val KEY = "photo_report_phone_mode"
     private const val MODES_KEY = "photo_report_allowed_modes"
+    private const val OPTIONAL_CLEANING_KEY = "photo_report_optional_cleaning_photos"
 
     fun scope(context: Context): String? {
         if (BuildConfig.FLAVOR != "clean") return null
@@ -21,6 +22,7 @@ internal object ReportPilotAccess {
         CookLocalSession.preferences(context).edit().apply {
             putString(KEY, mode)
             putStringSet(MODES_KEY, allowed.map { it.name }.toSet())
+            putBoolean(OPTIONAL_CLEANING_KEY, LabReportMode.CLEANING in allowed && capabilities.photoReportOptionalCleaningPhotos)
         }.apply()
     }
 
@@ -28,7 +30,10 @@ internal object ReportPilotAccess {
         if (!capabilities.supportsAttributedCapture) return emptySet()
         val choices = LabReportMode.availableForPhone(pizza).filterNot { it == LabReportMode.PRODUCT }
         val offered = capabilities.photoReportModes
-        return choices.filter { if (offered == null) capabilities.photoReports else it.wire in offered }.toSet()
+        return choices.filter { mode ->
+            if (offered == null) capabilities.photoReports && mode != LabReportMode.PURCHASE
+            else mode.wire in offered
+        }.toSet()
     }
 
     fun modes(context: Context): Set<LabReportMode> {
@@ -38,10 +43,16 @@ internal object ReportPilotAccess {
         val choices = LabReportMode.availableForPhone(phone == AppPrefs.DEVICE_MODE_PIZZA)
             .filterNot { it == LabReportMode.PRODUCT }
         val saved = preferences.getStringSet(MODES_KEY, null)
-        return choices.filter { saved == null || it.name in saved }.toSet()
+        return choices.filter { mode ->
+            if (saved == null) mode != LabReportMode.PURCHASE else mode.name in saved
+        }.toSet()
     }
 
     fun allowed(context: Context): Boolean = modes(context).isNotEmpty()
+
+    fun allowsOptionalCleaning(context: Context): Boolean =
+        LabReportMode.CLEANING in modes(context) &&
+            CookLocalSession.preferences(context).getBoolean(OPTIONAL_CLEANING_KEY, false)
 
     fun owns(context: Context, row: PhotoRecordEntity): Boolean {
         val prefs = context.getSharedPreferences(AppPrefs.PREFS, Context.MODE_PRIVATE)
