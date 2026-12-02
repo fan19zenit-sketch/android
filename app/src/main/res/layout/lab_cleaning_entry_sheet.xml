@@ -17,7 +17,7 @@
             android:layout_height="wrap_content"
             android:breakStrategy="balanced"
             android:hyphenationFrequency="none"
-            android:fontFamily="@font/manrope_heading"
+            android:fontFamily="?attr/sushiHeadingFont"
             android:gravity="center"
             android:includeFontPadding="false"
             android:textColor="@color/photo_text"
