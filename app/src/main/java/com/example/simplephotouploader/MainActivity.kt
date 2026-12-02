@@ -931,7 +931,7 @@ class MainActivity : AppCompatActivity() {
                     catch (_: Exception) { null }
                 }
                 if (refreshReportCameraLayout()) return@launch
-                if (reportPilotEnabled && !captures.busy) refreshReportState()
+                if (reportPilotEnabled && !captures.busy) reportRefresh.value += 1
                 botRosterCapabilityChecked = verified != null || unsupported
                 botRosterScope = verified?.takeIf { it.second && !isPizzaPhone() }?.let { expectedScope to it.first }
                 if (verified != null) {
