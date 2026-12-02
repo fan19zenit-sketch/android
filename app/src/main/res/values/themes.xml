@@ -8,4 +8,10 @@
     </style>
 
     <style name="Theme.SimplePhotoUploader.NoActionBar" parent="Theme.MaterialComponents.DayNight.NoActionBar" />
+    <style name="Theme.SimplePhotoUploader.LabFullScreenForm" parent="Theme.SimplePhotoUploader.NoActionBar">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/photo_background</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
 </resources>

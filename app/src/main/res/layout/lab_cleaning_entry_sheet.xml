@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content">
+    android:layout_height="wrap_content"
+    android:paddingHorizontal="20dp"
+    android:paddingVertical="22dp">
 
     <LinearLayout
-        android:id="@+id/labCleaningEntryContent"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal"
@@ -15,11 +16,12 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:breakStrategy="balanced"
-            android:fontFamily="sans-serif-medium"
+            android:hyphenationFrequency="none"
+            android:fontFamily="@font/manrope_heading"
             android:gravity="center"
             android:includeFontPadding="false"
             android:textColor="@color/photo_text"
-            android:textSize="26sp" />
+            android:textSize="20sp" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -36,14 +38,14 @@
                 android:layout_marginEnd="12dp"
                 android:layout_weight="1"
                 android:text="@string/lab_cleaning_cancel"
-                android:textSize="16sp" />
+                android:textSize="14sp" />
 
             <androidx.appcompat.widget.AppCompatButton
                 android:id="@+id/labCleaningEntryConfirm"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:textSize="16sp" />
+                android:textSize="14sp" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

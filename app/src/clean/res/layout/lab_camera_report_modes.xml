@@ -6,6 +6,21 @@
     android:layout_marginHorizontal="12dp"
     android:layout_gravity="top"
     android:layout_marginTop="8dp"
-    android:baselineAligned="false"
-    android:orientation="horizontal"
-    android:visibility="gone" />
+    android:orientation="vertical"
+    android:visibility="gone">
+
+    <LinearLayout
+        android:id="@id/labReportTopRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:baselineAligned="false"
+        android:orientation="horizontal" />
+
+    <LinearLayout
+        android:id="@id/labReportCaptureRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:baselineAligned="false"
+        android:orientation="horizontal" />
+
+</LinearLayout>

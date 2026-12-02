@@ -23,4 +23,22 @@
     <item name="labCleaningProgress" type="id" />
     <item name="labCleaningItem" type="id" />
     <item name="labCleaningHint" type="id" />
+    <item name="labReportTopRow" type="id" />
+    <item name="labReportCaptureRow" type="id" />
+    <item name="labPurchasePanel" type="id" />
+    <item name="labPurchasePrompt" type="id" />
+    <item name="labPurchaseStatus" type="id" />
+    <item name="labPurchaseProgress" type="id" />
+    <item name="labPurchasePhotoHint" type="id" />
+    <item name="labPurchaseControls" type="id" />
+    <item name="labPurchaseCapture" type="id" />
+    <item name="labPurchaseSetupForm" type="id" />
+    <item name="labPurchaseSetupCancel" type="id" />
+    <item name="labPurchaseSetupContinue" type="id" />
+    <item name="labPurchaseCountInput" type="id" />
+    <item name="labPurchaseGoodsInput" type="id" />
+    <item name="labPurchaseAmountInput" type="id" />
+    <item name="labPurchaseResponsibleInput" type="id" />
+    <item name="labPurchaseSubmit" type="id" />
+    <item name="labPurchaseExit" type="id" />
 </resources>
