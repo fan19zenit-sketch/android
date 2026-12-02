@@ -30,6 +30,7 @@ object PhotoHistoryStore {
         val photoContextAck: String? = null,
         val captureAuthor: String? = null,
         val reportTitle: String? = null,
+        val isPurchase: Boolean = false,
     )
 
     internal fun addQueued(
@@ -255,13 +256,16 @@ object PhotoHistoryStore {
                         "uploaded_to_server" -> "uploaded_to_server"
                         "sending_to_chat" -> "sending_to_chat"
                         "sent" -> "sent"
+                        "delivery_unknown" -> "delivery_unknown"
                         "failed" -> if (job["delivery_outcome"] == "unknown") "delivery_unknown" else "error"
                         else -> item.status
                     }
-                    val canRetryCleaning = item.cleaningSession != null &&
+                    val undeliveredPurchase = item.purchaseId != null && item.messageId.isNullOrBlank() &&
+                        job["message_id"].isNullOrBlank() && !item.chatDeleted
+                    val canRetryReport = (item.cleaningSession != null || undeliveredPurchase) &&
                         job["status"] == "failed" && job["delivery_outcome"] == "not_sent"
                     dao.update(item.copy(
-                        jobId = if (canRetryCleaning) null else item.jobId,
+                        jobId = if (canRetryReport) null else item.jobId,
                         status = mappedStatus,
                         sentAt = when {
                             mappedStatus == "sent" -> job["sent_at"] ?: item.sentAt ?: Instant.now().toString()
@@ -389,6 +393,7 @@ object PhotoHistoryStore {
             photoContextAck = entity.photoContextAck,
             captureAuthor = captureAuthor,
             reportTitle = if (entity.reportDraft != null || entity.reportData != null) labHistoryTitle(entity, captureAuthor) else null,
+            isPurchase = entity.purchaseId != null,
         )
     }
 }

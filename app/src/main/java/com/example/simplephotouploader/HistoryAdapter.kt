@@ -112,8 +112,9 @@ class HistoryAdapter(
                 thumbnail.setImageResource(android.R.drawable.ic_menu_report_image)
             }
 
+            // A purchase message can contain the receipt and several purchase photographs.
             val canDeleteFromChat = item.status == "sent" &&
-                !item.chatDeleted &&
+                !item.isPurchase && !item.chatDeleted &&
                 !item.jobId.isNullOrBlank() &&
                 !item.messageId.isNullOrBlank()
             deleteButton.visibility = if (canDeleteFromChat) View.VISIBLE else View.GONE

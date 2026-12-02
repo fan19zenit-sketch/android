@@ -267,6 +267,7 @@ class HistoryActivity : AppCompatActivity() {
         recycler: RecyclerView,
         emptyText: TextView,
     ) {
+        if (entry.isPurchase) return
         val jobId = entry.jobId ?: return
         if (!deleting.add(jobId)) return
         val prefs = getSharedPreferences(AppPrefs.PREFS, MODE_PRIVATE)
