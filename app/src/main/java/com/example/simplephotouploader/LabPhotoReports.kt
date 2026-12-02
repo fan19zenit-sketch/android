@@ -7,7 +7,8 @@ import java.security.MessageDigest
 import java.util.UUID
 
 internal enum class LabReportMode(val label: String) {
-    PRODUCT("Продукция"), WASTE("Списание"), PREPARATION("Заготовки"), CLEANING("Чистота");
+    PRODUCT("Продукция"), WASTE("Списание"), PREPARATION("Заготовки"), CLEANING("Чистота"),
+    PURCHASE("Закупки");
 
     val wire: String get() = name.lowercase()
 
@@ -69,6 +70,15 @@ internal object LabCleaningChecklist {
         "Зона мойки", "Стеллаж с посудой", "Туалет", "Лист с выручкой",
     )
 
+    val mandatoryCount = items.size
+    const val optionalCount = 5
+    val totalCount = mandatoryCount + optionalCount
+
+    fun isOptional(index: Int): Boolean = index in mandatoryCount until totalCount
+
+    fun title(index: Int): String? = items.getOrNull(index) ?: if (isOptional(index))
+        "Дополнительное фото ${index - mandatoryCount + 1}" else null
+
     fun hint(index: Int): String? = when (index) {
         8 -> "Покажите масло внутри фритюра"
         9 -> "Покажите розетки и подключения"
@@ -100,7 +110,7 @@ internal data class ReportCameraState(
 }
 
 internal class LabReportSession(private val context: Context) {
-    private val prefs = context.getSharedPreferences("photo_reports_" + MessageDigest.getInstance("SHA-256")
+    private val prefs get() = context.getSharedPreferences("photo_reports_" + MessageDigest.getInstance("SHA-256")
         .digest((CookLocalSession.identity(context) + "\u0000" + ReportPilotAccess.scope(context)).toByteArray())
         .joinToString("") { "%02x".format(it) }, Context.MODE_PRIVATE)
     private val dao = PilotDatabase.get(context).photoRecordDao()
@@ -144,9 +154,13 @@ internal class LabReportSession(private val context: Context) {
         val delivered: Int,
         val awaitingDelivery: Boolean,
         val needsAttention: Boolean,
+        val totalSteps: Int,
+        val lastPhotoStep: Int,
+        val expectedPhotos: Int,
     ) {
-        val readyToFinish: Boolean get() = completed == LabCleaningChecklist.items.size && !awaitingDelivery
+        val readyToFinish: Boolean get() = completed == totalSteps && !awaitingDelivery
         val step: Int get() = completed
+        val canSkip: Boolean get() = !awaitingDelivery && step < totalSteps && LabCleaningChecklist.isOptional(step)
 
         fun captureJson(): String = reportJson(LabReportMode.CLEANING, operator)
             .put("checklistId", id).put("checklistIndex", step + 1).toString()
@@ -157,19 +171,28 @@ internal class LabReportSession(private val context: Context) {
         val id = data.getString("id")
         val photos = dao.getCleaningPhotos(id)
         val last = photos.lastOrNull()
-        val completed = last?.cleaningStep ?: 0
-        val total = LabCleaningChecklist.items.size
+        val lastPhotoStep = last?.cleaningStep ?: 0
+        val totalSteps = if (data.optBoolean(OPTIONAL_STEPS)) LabCleaningChecklist.totalCount
+            else LabCleaningChecklist.mandatoryCount
+        val captured = photos.mapNotNull { it.cleaningStep }.toSet()
+        val skips = data.optJSONArray(SKIPPED_EXTRAS)
+        val skipped = if (skips == null) emptySet() else (0 until skips.length()).mapNotNull { index ->
+            skips.optInt(index).takeIf { it <= totalSteps && LabCleaningChecklist.isOptional(it - 1) }
+        }.toSet()
+        val consumed = captured + skipped
+        val completed = (1..totalSteps).takeWhile { it in consumed }.size
         val delivered = photos.asSequence().filter {
             it.status == "sent" && !it.messageId.isNullOrBlank()
         }.mapNotNull { it.cleaningStep }.toSet().size
-        val awaitingDelivery = completed == total && last?.status != "cleaning_review"
-        if (awaitingDelivery && delivered == total) {
+        val awaitingDelivery = completed == totalSteps && last?.status != "cleaning_review"
+        if (awaitingDelivery && delivered == captured.size) {
             clearCleaning()
             return null
         }
         return Cleaning(id, data.getString("shift"), LabReportPerson.read(data.getJSONObject("operator")),
             completed, delivered, awaitingDelivery,
-            photos.any { it.status in setOf("error", "needs_review", "delivery_unknown", "retrying") })
+            photos.any { it.status in setOf("error", "needs_review", "delivery_unknown", "retrying") },
+            totalSteps, lastPhotoStep, captured.size)
     }
 
     fun cleaningActive(session: Cleaning? = cleaning()): Boolean =
@@ -193,9 +216,18 @@ internal class LabReportSession(private val context: Context) {
         }.forEach { dao.retryLocal(it.photoPath) }
     }
 
+    fun skipCleaningPhoto(): Boolean {
+        val session = cleaning()?.takeIf { it.canSkip } ?: return false
+        val data = prefs.getString("cleaning", null)?.let(::JSONObject) ?: return false
+        if (data.getString("id") != session.id) return false
+        val skipped = data.optJSONArray(SKIPPED_EXTRAS) ?: JSONArray()
+        data.put(SKIPPED_EXTRAS, skipped.put(session.step + 1))
+        return prefs.edit().putString("cleaning", data.toString()).commit()
+    }
+
     fun finishCleaning(): Boolean {
         val session = cleaning()?.takeIf { it.readyToFinish } ?: return false
-        if (dao.releaseCleaningPhoto(session.id, session.completed) != 1) return false
+        if (dao.releaseCleaningPhoto(session.id, session.lastPhotoStep) != 1) return false
         return true
     }
 
@@ -207,12 +239,18 @@ internal class LabReportSession(private val context: Context) {
 
     fun bindCleaningToShift(shiftKey: String, operator: LabReportPerson): Boolean {
         val current = cleaning()
-        val data = JSONObject().put("id", current?.id ?: UUID.randomUUID().toString())
+        if (current != null) return current.shiftKey == shiftKey && current.operator.id == operator.id
+        val data = JSONObject().put("id", UUID.randomUUID().toString())
             .put("shift", shiftKey).put("operator", operator.json())
+            .put(OPTIONAL_STEPS, ReportPilotAccess.allowsOptionalCleaning(context))
         return prefs.edit().putString("cleaning", data.toString())
             .putString("mode", LabReportMode.CLEANING.name).commit()
     }
 
+    private companion object {
+        const val OPTIONAL_STEPS = "optionalStepsEnabled"
+        const val SKIPPED_EXTRAS = "skippedExtras"
+    }
 }
 
 internal fun labHistoryTitle(entity: PhotoRecordEntity, author: String?): String {
@@ -224,8 +262,14 @@ internal fun labHistoryTitle(entity: PhotoRecordEntity, author: String?): String
             val quantity = "${report.optString("amount")} г"
             listOf(mode.label, report.optString("title"), quantity).filter { it.isNotBlank() }.joinToString(" · ")
         }
+        "purchase" -> {
+            val position = report.optInt("purchaseIndex")
+            val subject = if (position == 0) "Чек" else "Позиция $position из ${report.optInt("purchaseItemCount")}"
+            val scale = "На весах".takeIf { report.optBoolean("weighed") }
+            listOfNotNull(LabReportMode.PURCHASE.label, subject, scale).joinToString(" · ")
+        }
         "cleaning" -> listOfNotNull(LabReportMode.CLEANING.label,
-            LabCleaningChecklist.items.getOrNull(report.optInt("checklistIndex") - 1)).joinToString(" · ")
+            LabCleaningChecklist.title(report.optInt("checklistIndex") - 1)).joinToString(" · ")
         else -> if (draft != null) "${draft.mode.label} · Черновик"
             else listOfNotNull(LabReportMode.PRODUCT.label, author).joinToString(" · ")
     }

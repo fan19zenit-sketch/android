@@ -8,8 +8,8 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [PhotoRecordEntity::class],
-    version = 6,
+    entities = [PhotoRecordEntity::class, LabPurchaseDraftEntity::class],
+    version = 8,
     exportSchema = false,
 )
 abstract class PilotDatabase : RoomDatabase() {
@@ -46,6 +46,23 @@ abstract class PilotDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE photo_records ADD COLUMN purchaseId TEXT")
+                db.execSQL("ALTER TABLE photo_records ADD COLUMN purchaseIndex INTEGER")
+                db.execSQL("ALTER TABLE photo_records ADD COLUMN purchaseWeighed INTEGER")
+                db.execSQL("CREATE UNIQUE INDEX index_photo_records_purchaseId_purchaseIndex ON photo_records(purchaseId, purchaseIndex)")
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS lab_purchase_draft (
+                    shiftKey TEXT NOT NULL PRIMARY KEY, id TEXT NOT NULL, responsibleId TEXT NOT NULL,
+                    responsibleName TEXT NOT NULL, itemCount INTEGER NOT NULL, goods TEXT NOT NULL, amount TEXT NOT NULL)""")
+            }
+        }
+
         @Volatile
         private var instance: PilotDatabase? = null
 
@@ -56,7 +73,10 @@ abstract class PilotDatabase : RoomDatabase() {
                     PilotDatabase::class.java,
                     "pilot-photo-db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                        MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
+                    )
                     .allowMainThreadQueries()
                     .build()
                     .also { instance = it }

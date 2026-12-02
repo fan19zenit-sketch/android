@@ -21,10 +21,10 @@ interface PhotoRecordDao {
                COUNT(CASE WHEN status IN ('uploaded_to_server', 'sending_to_chat') THEN 1 END) AS atServer,
                COUNT(CASE WHEN status IN ('error', 'needs_review', 'delivery_unknown') THEN 1 END) AS issues,
                (SELECT thumbnailPath FROM photo_records
-                WHERE status NOT IN ('local_preparing', 'cleaning_discarded', 'report_discarded')
+                WHERE status NOT IN ('local_preparing', 'cleaning_discarded', 'report_discarded', 'purchase_draft')
                 ORDER BY capturedAt DESC LIMIT 1) AS thumbnailPath
         FROM photo_records
-        WHERE status NOT IN ('local_preparing', 'cleaning_discarded', 'report_discarded')
+        WHERE status NOT IN ('local_preparing', 'cleaning_discarded', 'report_discarded', 'purchase_draft')
     """)
     fun observeCameraQueue(): Flow<CameraQueueSummary>
 
@@ -40,6 +40,33 @@ interface PhotoRecordDao {
 
     @Query("SELECT * FROM photo_records WHERE status = 'awaiting_report' ORDER BY capturedAt")
     fun pendingLabReportForms(): List<PhotoRecordEntity>
+
+    @Query("SELECT * FROM lab_purchase_draft WHERE shiftKey = :shiftKey")
+    fun getPurchaseDraft(shiftKey: String): LabPurchaseDraftEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    fun insertPurchaseDraft(draft: LabPurchaseDraftEntity)
+
+    @Query("DELETE FROM lab_purchase_draft WHERE shiftKey = :shiftKey AND id = :id")
+    fun deletePurchaseDraft(shiftKey: String, id: String): Int
+
+    @Query("SELECT EXISTS(SELECT 1 FROM lab_purchase_draft WHERE id = :id)")
+    fun hasPurchaseDraft(id: String): Boolean
+
+    @Query("SELECT * FROM photo_records WHERE purchaseId = :id ORDER BY purchaseIndex")
+    fun getPurchasePhotos(id: String): List<PhotoRecordEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    fun insertPurchaseCapture(record: PhotoRecordEntity)
+
+    @Query("""UPDATE photo_records SET reportData = :report, status = 'queued', queuedInUploadQueue = 1
+        WHERE id = :id AND purchaseId = :purchaseId AND status = 'purchase_draft' AND jobId IS NULL
+        AND reportData IS NULL AND queuedInUploadQueue = 0""")
+    fun queuePurchasePhoto(id: String, purchaseId: String, report: String): Int
+
+    @Query("""UPDATE photo_records SET status = 'report_discarded', purchaseId = NULL, purchaseIndex = NULL, purchaseWeighed = NULL
+        WHERE purchaseId = :id AND status = 'purchase_draft' AND jobId IS NULL AND queuedInUploadQueue = 0""")
+    fun discardPurchasePhotos(id: String): Int
 
     @Query("SELECT * FROM photo_records WHERE cleaningSession = :session ORDER BY cleaningStep")
     fun getCleaningPhotos(session: String): List<PhotoRecordEntity>
@@ -116,7 +143,7 @@ interface PhotoRecordDao {
 
     @Query("UPDATE photo_records SET status = 'queued', error = NULL, queuedInUploadQueue = 1, manualRetryApproved = 1 WHERE photoPath = :path AND jobId IS NULL AND chatDeleted = 0 AND reportDraft IS NULL AND status IN ('error', 'needs_review', 'retrying')")
     fun retryLocal(path: String): Int
-    @Query("SELECT * FROM photo_records WHERE status NOT IN ('local_preparing', 'cleaning_discarded', 'report_discarded') ORDER BY capturedAt DESC")
+    @Query("SELECT * FROM photo_records WHERE status NOT IN ('local_preparing', 'cleaning_discarded', 'report_discarded', 'purchase_draft') ORDER BY capturedAt DESC")
     fun getAllHistory(): List<PhotoRecordEntity>
 
     @Query("SELECT * FROM photo_records ORDER BY capturedAt DESC LIMIT 1")

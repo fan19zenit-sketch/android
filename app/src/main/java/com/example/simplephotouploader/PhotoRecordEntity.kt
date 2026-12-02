@@ -11,6 +11,7 @@ import androidx.room.ColumnInfo
         Index(value = ["photoPath"], unique = true),
         Index(value = ["capturedAt"]),
         Index(value = ["queuedInUploadQueue"]),
+        Index(value = ["purchaseId", "purchaseIndex"], unique = true),
     ]
 )
 data class PhotoRecordEntity(
@@ -34,4 +35,7 @@ data class PhotoRecordEntity(
     val reportDraft: String? = null,
     val cleaningSession: String? = null,
     val cleaningStep: Int? = null,
+    val purchaseId: String? = null,
+    val purchaseIndex: Int? = null,
+    val purchaseWeighed: Boolean? = null,
 )

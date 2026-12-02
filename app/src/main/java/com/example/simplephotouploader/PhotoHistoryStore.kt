@@ -32,7 +32,7 @@ object PhotoHistoryStore {
         val reportTitle: String? = null,
     )
 
-    fun addQueued(
+    internal fun addQueued(
         context: Context,
         photoPath: String,
         capturedAt: String = Instant.now().toString(),
@@ -42,41 +42,60 @@ object PhotoHistoryStore {
         locallyPreparing: Boolean = false,
         reportData: String? = null,
         reportDraft: String? = null,
+        labPurchase: LabPurchaseCapture? = null,
     ): String {
-        val dao = PilotDatabase.get(context).photoRecordDao()
+        require(labPurchase == null || locallyPreparing && reportData == null && reportDraft == null)
+        val db = PilotDatabase.get(context)
+        val dao = db.photoRecordDao()
         val existing = dao.getByPhotoPath(photoPath)
         if (existing != null) {
+            if (labPurchase != null) {
+                check(existing.purchaseId == labPurchase.id && existing.purchaseIndex == labPurchase.index &&
+                    existing.purchaseWeighed == labPurchase.weighed)
+            }
             return existing.id
         }
 
         val id = UUID.randomUUID().toString()
         val thumbnailPath = if (locallyPreparing) null else createThumbnail(context, photoPath, id)
-        dao.insert(
-            PhotoRecordEntity(
-                id = id,
-                jobId = null,
-                messageId = null,
-                chatDeleted = false,
-                photoPath = photoPath,
-                thumbnailPath = thumbnailPath,
-                capturedAt = capturedAt,
-                sentAt = null,
-                status = if (locallyPreparing) "local_preparing" else "queued",
-                error = null,
-                queuedInUploadQueue = !locallyPreparing,
-                photoContext = photoContext,
-                captureDeviceUuid = captureDeviceUuid,
-                captureBackendUrl = captureBackendUrl,
-                reportData = reportData,
-                reportDraft = reportDraft,
-            )
+        val record = PhotoRecordEntity(
+            id = id,
+            jobId = null,
+            messageId = null,
+            chatDeleted = false,
+            photoPath = photoPath,
+            thumbnailPath = thumbnailPath,
+            capturedAt = capturedAt,
+            sentAt = null,
+            status = if (locallyPreparing) "local_preparing" else "queued",
+            error = null,
+            queuedInUploadQueue = !locallyPreparing,
+            photoContext = photoContext,
+            captureDeviceUuid = captureDeviceUuid,
+            captureBackendUrl = captureBackendUrl,
+            reportData = reportData,
+            reportDraft = reportDraft,
+            purchaseId = labPurchase?.id,
+            purchaseIndex = labPurchase?.index,
+            purchaseWeighed = labPurchase?.weighed,
         )
+        if (labPurchase == null) {
+            dao.insert(record)
+        } else {
+            db.runInTransaction {
+                labPurchase.checkAvailable(dao)
+                dao.insertPurchaseCapture(record)
+            }
+        }
         return id
     }
 
     internal fun finishPreparation(context: Context, path: String, id: String, holdReason: String?,
                                    needsReportForm: Boolean = false, cleaning: LabReportSession.Cleaning? = null) {
-        if (cleaning != null && holdReason != null) {
+        val db = PilotDatabase.get(context)
+        val dao = db.photoRecordDao()
+        val purchaseId = dao.getById(id)?.purchaseId
+        if ((cleaning != null || purchaseId != null) && holdReason != null) {
             holdOrDropPreparation(context, File(path))
             return
         }
@@ -86,16 +105,28 @@ object PhotoHistoryStore {
             !ready -> "needs_review"
             needsReportForm -> "awaiting_report"
             cleaning != null -> "cleaning_review"
+            purchaseId != null -> PURCHASE_DRAFT_STATUS
             else -> "queued"
         }
-        val db = PilotDatabase.get(context)
-        val dao = db.photoRecordDao()
         db.runInTransaction {
+            if (purchaseId != null) {
+                val staged = dao.getById(id)
+                check(staged != null && staged.purchaseId == purchaseId && staged.photoPath == path &&
+                    dao.hasPurchaseDraft(purchaseId) && File(path).isFile && File(path).length() > 0) {
+                    "Purchase capture is unavailable"
+                }
+            }
+            if (cleaning != null) {
+                check(dao.getCleaningPhoto(cleaning.id, cleaning.step + 1) == null) {
+                    "This cleaning slot already has a photo"
+                }
+            }
             val updated = dao.finishLocalPreparation(path, thumbnail, holdReason, status,
-                ready && !needsReportForm && cleaning == null, cleaning?.id, cleaning?.step?.plus(1))
+                ready && !needsReportForm && cleaning == null && purchaseId == null,
+                cleaning?.id, cleaning?.step?.plus(1))
             check(updated == 1) { "Preparation no longer owns this capture" }
-            if (cleaning != null && cleaning.step > 0) {
-                dao.releaseCleaningPhoto(cleaning.id, cleaning.step)
+            if (cleaning != null && cleaning.lastPhotoStep > 0) {
+                dao.releaseCleaningPhoto(cleaning.id, cleaning.lastPhotoStep)
             }
         }
     }
@@ -107,6 +138,11 @@ object PhotoHistoryStore {
             val record = dao.getByPhotoPath(file.absolutePath)
             if (record?.status != "local_preparing") return@runInTransaction null
             val reportMode = record.reportData?.let { runCatching { JSONObject(it).optString("mode") }.getOrNull() }
+            if (record.purchaseId != null) {
+                dao.update(record.copy(status = "report_discarded", queuedInUploadQueue = false,
+                    purchaseId = null, purchaseIndex = null, purchaseWeighed = null))
+                return@runInTransaction record
+            }
             if (reportMode == "cleaning") {
                 dao.update(record.asDiscardedCleaningPhoto())
                 return@runInTransaction record
@@ -130,17 +166,22 @@ object PhotoHistoryStore {
         return true
     }
 
-    internal fun purgeDiscardedLocalPhotos(context: Context) {
-        PilotDatabase.get(context).photoRecordDao().discardedLocalPhotos().forEach {
-            purgeDiscardedLocalPhoto(context, it)
-        }
+    internal fun purgeDiscardedLocalPhotos(
+        context: Context,
+        dao: PhotoRecordDao = PilotDatabase.get(context).photoRecordDao(),
+    ) {
+        dao.discardedLocalPhotos().forEach { purgeDiscardedLocalPhoto(context, it, dao) }
     }
 
-    private fun purgeDiscardedLocalPhoto(context: Context, record: PhotoRecordEntity) {
+    private fun purgeDiscardedLocalPhoto(
+        context: Context,
+        record: PhotoRecordEntity,
+        dao: PhotoRecordDao = PilotDatabase.get(context).photoRecordDao(),
+    ) {
         val file = File(record.photoPath)
         val thumb = record.thumbnailPath?.let(::File) ?: File(context.filesDir, "history_thumbs/" + record.id + ".jpg")
         if ((file.delete() || !file.exists()) && (thumb.delete() || !thumb.exists())) {
-            PilotDatabase.get(context).photoRecordDao().deleteDiscardedLocalPhoto(record.id)
+            dao.deleteDiscardedLocalPhoto(record.id)
         }
     }
 

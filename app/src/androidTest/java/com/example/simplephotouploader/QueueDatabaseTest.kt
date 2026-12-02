@@ -19,6 +19,13 @@ class QueueDatabaseTest {
     private fun record() = PhotoRecordEntity("stable-id", null, null, false,
         "/test/photo.jpg", null, "2026-09-04T14:00:00Z", null, "queued", null, true)
 
+    private fun openMigratedDatabase(name: String) = Room.databaseBuilder(context, PilotDatabase::class.java, name)
+        .addMigrations(
+            PilotDatabase.MIGRATION_1_2, PilotDatabase.MIGRATION_2_3, PilotDatabase.MIGRATION_3_4,
+            PilotDatabase.MIGRATION_4_5, PilotDatabase.MIGRATION_5_6, PilotDatabase.MIGRATION_6_7,
+            PilotDatabase.MIGRATION_7_8,
+        ).build()
+
     @Test fun migrationPreservesQueueAndIdentity() {
         val name = "migration-qa"
         context.deleteDatabase(name)
@@ -30,13 +37,12 @@ class QueueDatabaseTest {
             db.execSQL("INSERT INTO photo_records VALUES ('stable-id', NULL, NULL, 0, '/test/photo.jpg', NULL, '2026-09-04T14:00:00Z', NULL, 'queued', NULL, 1)")
             db.version = 1
         }
-        Room.databaseBuilder(context, PilotDatabase::class.java, name)
-            .addMigrations(PilotDatabase.MIGRATION_1_2, PilotDatabase.MIGRATION_2_3, PilotDatabase.MIGRATION_3_4, PilotDatabase.MIGRATION_4_5).build().use { db ->
-                val restored = db.photoRecordDao().getByPhotoPath("/test/photo.jpg")!!
-                assertEquals(record(), restored)
-                assertFalse(restored.manualRetryApproved)
-                assertNull(restored.photoContext)
-            }
+        openMigratedDatabase(name).use { db ->
+            val restored = db.photoRecordDao().getByPhotoPath("/test/photo.jpg")!!
+            assertEquals(record(), restored)
+            assertFalse(restored.manualRetryApproved)
+            assertNull(restored.photoContext)
+        }
         context.deleteDatabase(name)
     }
 
@@ -52,20 +58,19 @@ class QueueDatabaseTest {
             db.execSQL("INSERT INTO photo_records VALUES ('sent-id', 'job-id', 'mid', 0, '/test/sent.jpg', NULL, '2026-11-05T12:01:00Z', '2026-11-05T12:02:00Z', 'sent', NULL, 0, 0)")
             db.version = 2
         }
-        Room.databaseBuilder(context, PilotDatabase::class.java, name)
-            .addMigrations(PilotDatabase.MIGRATION_2_3, PilotDatabase.MIGRATION_3_4, PilotDatabase.MIGRATION_4_5).build().use { db ->
-                val queued = db.photoRecordDao().getByPhotoPath("/test/queued.jpg")!!
-                val sent = db.photoRecordDao().getByPhotoPath("/test/sent.jpg")!!
-                assertEquals("queued-id", queued.id)
-                assertEquals("/test/thumb.jpg", queued.thumbnailPath)
-                assertTrue(queued.queuedInUploadQueue)
-                assertTrue(queued.manualRetryApproved)
-                assertNull(queued.photoContext)
-                assertEquals("job-id", sent.jobId)
-                assertEquals("mid", sent.messageId)
-                assertEquals("sent", sent.status)
-                assertNull(sent.photoContext)
-            }
+        openMigratedDatabase(name).use { db ->
+            val queued = db.photoRecordDao().getByPhotoPath("/test/queued.jpg")!!
+            val sent = db.photoRecordDao().getByPhotoPath("/test/sent.jpg")!!
+            assertEquals("queued-id", queued.id)
+            assertEquals("/test/thumb.jpg", queued.thumbnailPath)
+            assertTrue(queued.queuedInUploadQueue)
+            assertTrue(queued.manualRetryApproved)
+            assertNull(queued.photoContext)
+            assertEquals("job-id", sent.jobId)
+            assertEquals("mid", sent.messageId)
+            assertEquals("sent", sent.status)
+            assertNull(sent.photoContext)
+        }
         context.deleteDatabase(name)
     }
 
@@ -133,14 +138,13 @@ class QueueDatabaseTest {
             db.execSQL("INSERT INTO photo_records VALUES ('id', 'job', NULL, 0, '/test/photo.jpg', NULL, '2026-11-05T12:00:00Z', NULL, 'uploaded_to_server', NULL, 0, 0, 'saved-snapshot')")
             db.version = 3
         }
-        Room.databaseBuilder(context, PilotDatabase::class.java, name)
-            .addMigrations(PilotDatabase.MIGRATION_3_4, PilotDatabase.MIGRATION_4_5).build().use { db ->
-                val item = db.photoRecordDao().getPendingPhotoContexts().single()
-                assertEquals("id", item.id)
-                assertEquals("job", item.jobId)
-                assertEquals("saved-snapshot", item.photoContext)
-                assertNull(item.photoContextAck)
-            }
+        openMigratedDatabase(name).use { db ->
+            val item = db.photoRecordDao().getPendingPhotoContexts().single()
+            assertEquals("id", item.id)
+            assertEquals("job", item.jobId)
+            assertEquals("saved-snapshot", item.photoContext)
+            assertNull(item.photoContextAck)
+        }
         context.deleteDatabase(name)
     }
 
@@ -155,16 +159,58 @@ class QueueDatabaseTest {
             db.execSQL("INSERT INTO photo_records VALUES ('old', NULL, NULL, 0, '/old.jpg', NULL, '2026-11-05T12:00:00Z', NULL, 'queued', NULL, 1, 0, 'snapshot', NULL)")
             db.version = 4
         }
-        Room.databaseBuilder(context, PilotDatabase::class.java, name)
-            .addMigrations(PilotDatabase.MIGRATION_4_5).build().use { db ->
-                val item = db.photoRecordDao().getByPhotoPath("/old.jpg")!!
-                assertEquals("old", item.id)
-                assertEquals("snapshot", item.photoContext)
-                assertTrue(item.queuedInUploadQueue)
-                assertNull(item.captureDeviceUuid)
-                assertNull(item.captureBackendUrl)
-            }
+        openMigratedDatabase(name).use { db ->
+            val item = db.photoRecordDao().getByPhotoPath("/old.jpg")!!
+            assertEquals("old", item.id)
+            assertEquals("snapshot", item.photoContext)
+            assertTrue(item.queuedInUploadQueue)
+            assertNull(item.captureDeviceUuid)
+            assertNull(item.captureBackendUrl)
+        }
         context.deleteDatabase(name)
+    }
+
+    @Test fun migrationFromVersionSixPreservesTheLastCleaningPhotoAndQueuedReports() {
+        val name = "migration-v6-qa"
+        context.deleteDatabase(name)
+        try {
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+                db.execSQL("""CREATE TABLE photo_records (
+                    id TEXT NOT NULL PRIMARY KEY, jobId TEXT, messageId TEXT, chatDeleted INTEGER NOT NULL,
+                    photoPath TEXT NOT NULL, thumbnailPath TEXT, capturedAt TEXT NOT NULL, sentAt TEXT,
+                    status TEXT NOT NULL, error TEXT, queuedInUploadQueue INTEGER NOT NULL,
+                    manualRetryApproved INTEGER NOT NULL DEFAULT 0, photoContext TEXT, photoContextAck TEXT,
+                    captureDeviceUuid TEXT, captureBackendUrl TEXT, reportData TEXT, reportDraft TEXT,
+                    cleaningSession TEXT, cleaningStep INTEGER)""")
+                db.execSQL("CREATE UNIQUE INDEX index_photo_records_photoPath ON photo_records(photoPath)")
+                db.execSQL("CREATE INDEX index_photo_records_capturedAt ON photo_records(capturedAt)")
+                db.execSQL("CREATE INDEX index_photo_records_queuedInUploadQueue ON photo_records(queuedInUploadQueue)")
+                db.execSQL("""INSERT INTO photo_records (
+                    id, chatDeleted, photoPath, capturedAt, status, queuedInUploadQueue, photoContext,
+                    captureDeviceUuid, captureBackendUrl, reportData, cleaningSession, cleaningStep)
+                    VALUES ('held', 0, '/held.jpg', '2026-11-05T12:00:00Z', 'cleaning_review', 0,
+                        'operator-snapshot', 'held-device', 'https://test.invalid', 'cleaning', 'session', 20),
+                    ('queued', 0, '/queued.jpg', '2026-11-05T12:01:00Z', 'queued', 1,
+                        'cook-snapshot', 'queued-device', 'https://test.invalid', 'waste', NULL, NULL)""")
+                db.version = 6
+            }
+            openMigratedDatabase(name).use { db ->
+                val dao = db.photoRecordDao()
+                val held = dao.getCleaningPhotos("session").single()
+                assertEquals("held", held.id)
+                assertEquals(20, held.cleaningStep)
+                assertEquals("operator-snapshot", held.photoContext)
+                assertEquals("cleaning_review", held.status)
+                assertNull(held.purchaseId)
+                val queued = dao.getQueuedRecords().single()
+                assertEquals("queued", queued.id)
+                assertEquals("waste", queued.reportData)
+                assertEquals("queued-device", queued.captureDeviceUuid)
+                assertNull(dao.getPurchaseDraft("another-shift"))
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
     }
 
     @Test fun contextSyncRetriesOnlyUnacknowledgedSnapshots() {
