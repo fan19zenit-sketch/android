@@ -116,10 +116,12 @@ class CookShiftScreenshotTest {
                     val shutter = activity.findViewById<android.view.View>(R.id.captureButton)
                     check(shutter.width == shutter.height)
                     val tiles = activity.findViewById<android.widget.LinearLayout>(R.id.cookChoices)
-                    val heights = (0 until tiles.childCount).map { tiles.getChildAt(it) }
-                        .filterIsInstance<android.widget.LinearLayout>().map { it.height }
+                    val rows = (0 until tiles.childCount).map { tiles.getChildAt(it) }.filterIsInstance<CameraAuthorRow>()
+                    val cards = rows.flatMap { row -> (0 until row.childCount).map { row.getChildAt(it) } }
+                        .filterIsInstance<android.widget.LinearLayout>()
+                    val heights = cards.map { it.height }
                     check(heights.size == 3 && heights.distinct().size == 1)
-                    (0 until tiles.childCount).map { tiles.getChildAt(it) }.filterIsInstance<android.widget.LinearLayout>().forEach { tile ->
+                    cards.forEach { tile ->
                         val caption = tile.getChildAt(0) as android.widget.TextView
                         check(caption.height >= caption.layout.height && caption.bottom <= tile.height - tile.paddingBottom)
                     }
@@ -133,10 +135,10 @@ class CookShiftScreenshotTest {
                 save("11-camera")
                 onView(withText("Сидорова Мария")).perform(click()); save("12a-operator")
                 onView(withText("Петрова Анна")).perform(click()); save("12-one-shot")
-                onView(withText("Ещё")).perform(click()); save("13-other-authors")
-                onView(withText("Совместно")).inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
+                onView(withText("Ещё")).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
+                onView(withText("Совместно"))
                     .check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
-                onView(withText("Автор неизвестен")).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist()); androidx.test.espresso.Espresso.pressBack()
+                onView(withText("Автор неизвестен")).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
                 onView(withText("Смена")).perform(click()); waitFor("Основной повар"); save("11c-change")
                 onView(withText(R.string.cook_shift_create_employee)).perform(scrollTo(), click())
                 androidx.test.espresso.Espresso.closeSoftKeyboard()

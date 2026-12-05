@@ -26,7 +26,7 @@ import org.json.JSONObject
 
 class HistoryActivity : AppCompatActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var lastItems: List<PhotoHistoryStore.Entry> = emptyList()
+    private var lastItems: List<HistoryRow> = emptyList()
     private val deleting = mutableSetOf<String>()
     private var autoRefreshJob: Job? = null
     private var renderJob: Job? = null
@@ -51,11 +51,12 @@ class HistoryActivity : AppCompatActivity() {
 
         recycler.layoutManager = LinearLayoutManager(this)
         recycler.adapter = HistoryAdapter(
-            onDeleteFromChat = { entry ->
-                AlertDialog.Builder(this).setMessage(R.string.history_confirm_delete)
-                    .setNegativeButton(R.string.close, null)
-                    .setPositiveButton(R.string.history_delete_chat) { _, _ -> deleteFromChat(entry, recycler, emptyText) }.showPhotoSheet()
-            }, onOpenPhoto = ::openPhoto, onRetry = ::retryPhoto)
+            onDeleteFromChat = ::confirmDelete,
+            onOpenPhoto = ::openPhoto,
+            onRetry = ::retryPhoto,
+            onOpenReport = ::openReport,
+            onRetryReport = { retryUploads(it.photos, R.string.history_report_retry_confirm) },
+        )
         val progressFilter = HistoryOrder.Filter.IN_PROGRESS
         val attentionFilter = HistoryOrder.Filter.ATTENTION
         if (BuildConfig.FLAVOR == "clean") findViewById<Button>(R.id.btnHistoryAttention).text = "Проверить"
@@ -134,7 +135,7 @@ class HistoryActivity : AppCompatActivity() {
         if (renderJob?.isActive == true) return
         renderJob = scope.launch {
             val items = withContext(Dispatchers.IO) { PhotoHistoryStore.list(this@HistoryActivity) }
-            val visible = items.filter { HistoryOrder.matches(filter, it.status, it.queuedInUploadQueue, it.chatDeleted) }
+            val visible = HistoryRow.group(items).filter { it.matches(filter) }
             if (visible != lastItems) {
                 lastItems = visible
                 val renderedFilter = filter
@@ -239,16 +240,55 @@ class HistoryActivity : AppCompatActivity() {
             }
             return
         }
+        retryUploads(listOf(entry), R.string.history_retry_confirm)
+    }
+
+    private fun retryUploads(photos: List<PhotoHistoryStore.Entry>, message: Int) {
         AlertDialog.Builder(this).setTitle(R.string.history_retry)
-            .setMessage(R.string.history_retry_confirm)
+            .setMessage(message)
             .setNegativeButton(R.string.close, null)
             .setPositiveButton(R.string.history_retry) { _, _ ->
                 scope.launch {
-                    withContext(Dispatchers.IO) { PilotDatabase.get(this@HistoryActivity).photoRecordDao().retryLocal(entry.photoPath) }
-                    // Run while the user is here, even if Android has delayed WorkManager.
-                    UploadCoordinator.kick(applicationContext)
+                    val queued = withContext(Dispatchers.IO) {
+                        val dao = PilotDatabase.get(this@HistoryActivity).photoRecordDao()
+                        photos.filter { it.canRetryLocal() }.sumOf { dao.retryLocal(it.photoPath) }
+                    }
+                    if (queued > 0) {
+                        PhotoUploadWorker.enqueue(applicationContext)
+                        UploadCoordinator.kick(applicationContext)
+                    }
                     renderHistory(findViewById(R.id.recyclerHistory), findViewById(R.id.tvEmpty))
                 }
+            }.showPhotoSheet()
+    }
+
+    private fun openReport(row: HistoryRow) {
+        val entries = row.orderedPhotos
+        val labels = entries.map { entry ->
+            val label = entry.reportTitle ?: getString(R.string.history_item_time,
+                PhotoHistoryStore.formatTimestamp(entry.capturedAt) ?: "--:--")
+            val status = when {
+                entry.status == "cleaning_review" -> R.string.history_report_draft
+                else -> HistoryDisplay.status(entry.status, entry.chatDeleted)
+            }
+            getString(R.string.history_report_photo_label, label, getString(status))
+        }
+        showPhotoChoices(checkNotNull(row.reportMode).label, labels) { index ->
+            val entry = entries[index]
+            if (entry.canDeleteInChat()) {
+                showPhotoChoices(labels[index],
+                    listOf(getString(R.string.history_open_photo), getString(R.string.history_delete_chat))) { action ->
+                    if (action == 0) openPhoto(entry) else confirmDelete(entry)
+                }
+            } else openPhoto(entry)
+        }
+    }
+
+    private fun confirmDelete(entry: PhotoHistoryStore.Entry) {
+        AlertDialog.Builder(this).setMessage(R.string.history_confirm_delete)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.history_delete_chat) { _, _ ->
+                deleteFromChat(entry, findViewById(R.id.recyclerHistory), findViewById(R.id.tvEmpty))
             }.showPhotoSheet()
     }
 

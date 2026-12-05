@@ -87,9 +87,10 @@ class LabReportFormActivity : AppCompatActivity() {
             }
             val prepared = result.getOrNull()
             if (prepared != null && dao.completeLabReport(row.id, prepared) == 1) {
-                session.submitted(row.id)
+                session.returnToProduct()
                 PhotoUploadWorker.enqueue(applicationContext)
                 UploadCoordinator.kick(applicationContext)
+                android.widget.Toast.makeText(this, R.string.lab_report_queued, android.widget.Toast.LENGTH_SHORT).show()
                 finish()
             } else {
                 error.text = result.exceptionOrNull()?.message ?: "Отчёт уже сохранён или снимок недоступен"

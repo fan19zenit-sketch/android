@@ -9,7 +9,6 @@ import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
 import android.view.OrientationEventListener
-import android.view.Surface
 import android.view.View
 import android.widget.Button
 import android.widget.ImageView
@@ -52,7 +51,7 @@ class MainActivity : AppCompatActivity() {
     private val rotationListener by lazy {
         object : OrientationEventListener(this) {
             override fun onOrientationChanged(degrees: Int) {
-                if (degrees != ORIENTATION_UNKNOWN) physicalRotation = UseCase.snapToSurfaceRotation(degrees)
+                physicalRotation = if (degrees == ORIENTATION_UNKNOWN) null else UseCase.snapToSurfaceRotation(degrees)
             }
         }
     }
@@ -209,6 +208,7 @@ class MainActivity : AppCompatActivity() {
                 updateCameraStatus()
                 setCaptureEnabled(imageCapture != null && !captures.busy)
                 if (cookMode) refreshCookPanel()
+                reportState?.let { renderReportTip(it, purchaseState) }
                 if (refreshReportCameraLayout()) break
                 delay(2000)
             }
@@ -249,7 +249,7 @@ class MainActivity : AppCompatActivity() {
                         withContext(Dispatchers.IO) {
                             val state = reports.cameraState(reset, closingKey, operatorIds)
                             val purchase = if (shiftKey != null && LabReportMode.PURCHASE in state.options &&
-                                !state.cleaningActive && !state.waitingForServer && state.draft == null) {
+                                !state.cleaningActive && state.draft == null) {
                                 purchases.active(shiftKey)
                             } else null
                             state to purchase
@@ -365,7 +365,6 @@ class MainActivity : AppCompatActivity() {
             if (report?.reminder == true || session?.let { it.readyToFinish || it.awaitingDelivery } == true) return
         } else {
             report?.draft?.let { openReportForm(it); return }
-            if (report?.waitingForServer == true) return
         }
         if (filesDir.usableSpace < 15L * 1024 * 1024) {
             AlertDialog.Builder(this).setMessage(R.string.camera_low_storage)
@@ -530,7 +529,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        val shutterRotation = physicalRotation ?: previewView.display?.rotation ?: Surface.ROTATION_0
+        val shutterRotation = photoCaptureRotation(reportMode, previewView.display?.rotation, physicalRotation)
         App.ioScope.launch(Dispatchers.Main.immediate) {
             try {
                 val stagedId = try {
@@ -950,13 +949,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderReportControls(state: ReportCameraState, purchase: LabPurchaseDraft?) {
         val strip = findViewById<LinearLayout>(R.id.labReportModes) ?: return
-        val tip = findViewById<TextView>(R.id.labReportStep)
         val draft = state.draft
         if (purchase == null && draft != null && draft.id != lastPromptedReportId &&
             lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
             openReportForm(draft)
         }
-        if (purchase == null && !state.cleaningActive && !state.waitingForServer && draft == null) {
+        if (purchase == null && !state.cleaningActive && draft == null) {
             val shiftKey = currentPurchaseShift()?.let { purchaseShiftKey(applicationContext, it) }
             if (shiftKey != null && purchaseScreen.consumeSetupRestore(shiftKey)) beginPurchase()
         }
@@ -972,7 +970,7 @@ class MainActivity : AppCompatActivity() {
             if (captures.busy || reportState != state ||
                 (option != LabReportMode.PRODUCT && option !in ReportPilotAccess.modes(this))) return@renderLabReportModes
             if (draft != null) openReportForm(draft)
-            else if (!state.waitingForServer) {
+            else {
                 when (option) {
                     LabReportMode.CLEANING -> confirmCleaningEntry()
                     LabReportMode.PURCHASE -> purchaseScreen.confirmStart(::beginPurchase)
@@ -983,12 +981,23 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        renderReportTip(state, purchase)
+    }
+
+    private fun renderReportTip(state: ReportCameraState, purchase: LabPurchaseDraft?) {
+        val tip = findViewById<TextView>(R.id.labReportStep) ?: return
+        val binding = scopedBinding()
+        val local = binding?.timezone?.let { runCatching { Instant.now().atZone(ZoneId.of(it)) }.getOrNull() }
+        val needsCleaning = !isPizzaPhone() && !state.cleaningPending && LabReportMode.CLEANING in state.options &&
+            local != null && local.hour >= 21 &&
+            !reports.cleaningSubmitted(CookLocalSession.identity(applicationContext), local.toLocalDate().toString())
         val message = when {
-            draft != null -> "Заполните отчёт о последнем снимке"
-            state.waitingForServer -> getString(R.string.report_waiting_for_server)
+            state.cleaningActive || purchase != null -> ""
+            state.draft != null -> "Заполните отчёт о последнем снимке"
+            needsCleaning -> getString(R.string.lab_cleaning_evening_reminder)
             else -> ""
         }
-        tip.text = message
+        if (tip.text.toString() != message) tip.text = message
         tip.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
     }
 
@@ -1002,7 +1011,7 @@ class MainActivity : AppCompatActivity() {
     private fun beginPurchase() {
         val state = reportState ?: return
         if (captures.busy || reportActionRunning || purchaseState != null || state.cleaningActive ||
-            state.waitingForServer || state.draft != null) return
+            state.draft != null) return
         val snapshot = currentPurchaseShift()
         if (snapshot == null) {
             showShiftRequired()
@@ -1074,6 +1083,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun confirmCleaningEntry() {
         if (LabReportMode.CLEANING !in ReportPilotAccess.modes(this)) return
+        if (reportState?.cleaningPending == true) {
+            android.widget.Toast.makeText(this, R.string.lab_cleaning_already_queued, android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         shiftClosingScreen.confirmEntry {
             if (LabReportMode.CLEANING in ReportPilotAccess.modes(this)) {
                 val snapshot = usableShift(scopedBinding(), Instant.now())
@@ -1103,21 +1116,12 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        action(R.id.labCleaningRetry) {
-            val session = reportState?.cleaning ?: return@action
-            runReportAction(onSaved = {
-                UploadCoordinator.kick(applicationContext)
-                UploadStatusSyncWorker.enqueueBurst(applicationContext)
-            }) {
-                reports.retryCleaning(session.id)
-                true
-            }
-        }
         action(R.id.labCleaningSkip) { runReportAction { reports.skipCleaningPhoto() } }
         action(R.id.labCleaningFinish, primary = true) {
             runReportAction(onSaved = {
                 PhotoUploadWorker.enqueue(applicationContext)
                 UploadCoordinator.kick(applicationContext)
+                android.widget.Toast.makeText(this, R.string.lab_report_queued, android.widget.Toast.LENGTH_SHORT).show()
             }) { reports.finishCleaning() }
         }
     }
@@ -1172,11 +1176,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setCaptureEnabled(enabled: Boolean) {
-        captureButton.isEnabled = enabled && (!reportPilotEnabled || reportState?.waitingForServer == false)
+        captureButton.isEnabled = enabled && (!reportPilotEnabled || reportState != null)
         if (reportPilotEnabled) {
             findViewById<View>(R.id.labCleaningCapture).isEnabled = enabled && reportState?.cleaningActive == true
             purchaseScreen.setReady(enabled && reportState != null, captures.busy || reportActionRunning)
-            for (id in listOf(R.id.labCleaningRetry, R.id.labCleaningSkip, R.id.labCleaningFinish)) {
+            for (id in listOf(R.id.labCleaningSkip, R.id.labCleaningFinish)) {
                 findViewById<View>(id).isEnabled = !captures.busy && reportState != null
             }
         }
@@ -1228,6 +1232,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (!cookMode) return
         val choices = findViewById<LinearLayout>(R.id.cookChoices)
+        choices.orientation = LinearLayout.VERTICAL
         val binding = scopedBinding()
         val snapshot = usableShift(binding, Instant.now())
         val selected = cookSelection.current()
@@ -1248,82 +1253,46 @@ class MainActivity : AppCompatActivity() {
         val operators = snapshot?.shift?.operators.orEmpty().filter { it in authorIds && !isPizzaPhone() }
         // Operators stay on the camera even when several cooks are on duty.
         val pinned = (listOfNotNull(snapshot?.shift?.mainCookId) + operators + listOfNotNull(main, selected)).distinct()
-        val shown = (pinned + authorIds).distinct().take(maxOf(if (operators.isEmpty()) 2 else 3, pinned.size))
-        if (snapshot != null) shown.forEach { id ->
-            val employee = snapshot.employees.firstOrNull { it.id == id } ?: return@forEach
-            val active = id == selected
-            val name = CookEmployeeLabels.label(employee, snapshot.employees)
-            val role = if (id == main) "Основной"
-                else if (id in operators && !active) "Оператор"
-                else if (isPizzaPhone()) "До смены повара" else "1 фото"
-            val tone = android.graphics.Color.WHITE
-            val unit = resources.displayMetrics.density
-            choices.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = android.view.Gravity.CENTER
-                val pad = ((if (shown.size >= 3) 6 else 10) * unit).toInt()
-                setPadding(pad, (5 * unit).toInt(), pad, (5 * unit).toInt())
-                minimumHeight = (48 * unit).toInt()
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = (4 * unit).toInt() }
-                background = authorSurface(active)
-                isSelected = active
-                contentDescription = listOf(name, role, if (active) "Выбран" else "").filter { it.isNotEmpty() }.joinToString(", ")
-                addView(TextView(context).apply {
-                    text = CookEmployeeLabels.compact(employee, snapshot.employees); tag = id; textSize = 14f; sushiFont(R.attr.sushiLabelFont)
-                    gravity = android.view.Gravity.CENTER; includeFontPadding = false
-                    setTextColor(tone); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+        val shown = (pinned + authorIds).filter(authorIds::contains).distinct()
+        if (snapshot != null) cameraAuthorRows(shown).forEach { ids ->
+            val row = CameraAuthorRow(this, null)
+            choices.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT))
+            for (id in ids) {
+                val employee = snapshot.employees.firstOrNull { it.id == id } ?: continue
+                val active = id == selected
+                val name = CookEmployeeLabels.label(employee, snapshot.employees)
+                val role = if (id == main) "Основной"
+                    else if (id in operators && !active) "Оператор"
+                    else if (isPizzaPhone()) "До смены повара" else "1 фото"
+                val unit = resources.displayMetrics.density
+                row.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = android.view.Gravity.CENTER
+                    val pad = ((if (ids.size >= 3) 6 else 10) * unit).toInt()
+                    setPadding(pad, (5 * unit).toInt(), pad, (5 * unit).toInt())
+                    minimumHeight = (48 * unit).toInt()
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                        .apply { marginEnd = (4 * unit).toInt() }
+                    background = authorSurface(active)
+                    isSelected = active
+                    contentDescription = listOf(name, role, if (active) "Выбран" else "").filter { it.isNotEmpty() }.joinToString(", ")
+                    addView(TextView(context).apply {
+                        text = CookEmployeeLabels.compact(employee, snapshot.employees); tag = id; textSize = 14f
+                        sushiFont(R.attr.sushiLabelFont)
+                        gravity = android.view.Gravity.CENTER; includeFontPadding = false
+                        setTextColor(android.graphics.Color.WHITE); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+                    })
+                    if (authorIds.size > 1 && !CookEmployeeLabels.ambiguous(employee, snapshot.employees))
+                        setOnClickListener {
+                            if (usableShift(scopedBinding(), Instant.now()) != snapshot || needsRosterReview()) return@setOnClickListener
+                            if (isPizzaPhone()) selectCurrentAuthor(snapshot, id)
+                            else { cookSelection.selectOneShot(id); refreshCookPanel() }
+                        }
                 })
-                if (authorIds.size > 1 && !CookEmployeeLabels.ambiguous(employee, snapshot.employees))
-                    setOnClickListener {
-                        if (isPizzaPhone()) selectCurrentAuthor(snapshot, id)
-                        else { cookSelection.selectOneShot(id); refreshCookPanel() }
-                    }
-            })
-        }
-        if (authorIds.isNotEmpty() || (binding?.timezone != null && isPizzaPhone())) {
-            choices.addView(TextView(this).apply {
-                val density = resources.displayMetrics.density
-                text = "Ещё"
-                textSize = 13f; sushiFont(R.attr.sushiLabelFont)
-                setTextColor(android.graphics.Color.WHITE)
-                gravity = android.view.Gravity.CENTER
-                minimumWidth = (48 * density).toInt(); minimumHeight = (48 * density).toInt()
-                val pad = (8 * density).toInt()
-                setPadding(pad, 0, pad, 0)
-                background = authorSurface(false)
-                setOnClickListener {
-                    openAuthorSheet()
-                }
-            })
+            }
         }
         maybePromptForShift()
-    }
-
-    private fun openAuthorSheet() {
-        val binding = scopedBinding()?.takeIf { it.timezone != null } ?: return
-        val scope = CookLocalSession.identity(applicationContext)
-        val snapshot = usableShift(binding, Instant.now())
-        if (needsRosterReview()) { openShift(); return }
-        val pizza = isPizzaPhone()
-        fun isCurrent() = scopedBinding() == binding && CookLocalSession.identity(applicationContext) == scope &&
-            usableShift(binding, Instant.now()) == snapshot && !needsRosterReview()
-        val people = snapshot?.let { current ->
-            authorCandidates(current).map { id ->
-                id to CookEmployeeLabels.label(current.employees.first { it.id == id }, current.employees)
-            }
-        }.orEmpty()
-        val labels = people.map { it.second } + if (pizza) listOf(getString(R.string.cook_pizza_shift)) else emptyList()
-        if (labels.isEmpty()) return
-        showPhotoChoices(getString(R.string.cook_author_title), labels,
-            people.indexOfFirst { it.first == cookSelection.current() }) { index ->
-            val id = people.getOrNull(index)?.first
-            if (id == null) {
-                if (pizza) openShift()
-            } else if (snapshot != null && isCurrent() && id in authorCandidates(snapshot)) {
-                if (pizza) selectCurrentAuthor(snapshot, id)
-                else { cookSelection.selectOneShot(id); refreshCookPanel() }
-            }
-        }
     }
 
     private fun showPermissionError() {
