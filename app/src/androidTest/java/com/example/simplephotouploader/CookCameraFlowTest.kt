@@ -172,7 +172,7 @@ class CookCameraFlowTest {
         }
     }
 
-    @Test fun secondTraineeFromMoreOwnsOnePhotoWithoutPromotion() {
+    @Test fun secondTraineeOnCameraOwnsOnePhotoWithoutPromotion() {
         val dao = PilotDatabase.get(context).photoRecordDao()
         startManualShift().use {
             await { visible("Смена") }
@@ -184,8 +184,7 @@ class CookCameraFlowTest {
             }
             onView(withText("Начать смену")).perform(scrollTo(), click())
             await { visible("Стажёр 1") && cameraReady() }
-            onView(withText("Ещё")).perform(click())
-            onView(withText("Стажёр 2")).inRoot(isDialog()).perform(click())
+            onView(withText("Стажёр 2")).perform(click())
             await { selectedAuthor("Стажёр 2") }
             onView(withId(R.id.captureButton)).perform(click())
             await { selectedAuthor("Повар 1") && cameraReady() }
@@ -217,16 +216,16 @@ class CookCameraFlowTest {
         }
     }
 
-    @Test fun moreListsPinnedCooksWithoutJointCapture() {
+    @Test fun cameraShowsAllShiftAuthorsWithoutOverflowOrJointCapture() {
         val dao = PilotDatabase.get(context).photoRecordDao()
         cameraWithActiveShift().use {
             await { selectedAuthor("Повар 1") && cameraReady() }
-            onView(withText("Ещё")).perform(click())
             for (name in listOf("Повар 1", "Повар 2", "Оператор 1")) {
-                onView(withText(name)).inRoot(isDialog()).perform(scrollTo()).check(matches(isDisplayed()))
+                onView(withText(name)).check(matches(isDisplayed()))
             }
-            onView(withText("Совместно")).inRoot(isDialog()).check(doesNotExist())
-            onView(withText("Повар 2")).inRoot(isDialog()).perform(scrollTo(), click())
+            onView(withText("Совместно")).check(doesNotExist())
+            onView(withText("Ещё")).check(doesNotExist())
+            onView(withText("Повар 2")).perform(click())
             onView(withId(R.id.captureButton)).perform(click())
             await { newPhotos(dao).size == 1 && selectedAuthor("Повар 1") }
             val context = JSONObject(newPhotos(dao).single().photoContext!!)
@@ -280,8 +279,7 @@ class CookCameraFlowTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 await { visible("Повар 2") && cameraReady() }
-                onView(withText("Ещё")).perform(click())
-                onView(withText("Состав пицца-цеха")).inRoot(isDialog()).perform(scrollTo(), click())
+                onView(withId(R.id.shiftShortcut)).perform(click())
                 await { visible("Основной повар") }
                 primaryCookDot("Повар 2").perform(scrollTo(), click()).check(matches(isChecked()))
                 onView(withText(R.string.cook_shift_return_camera)).perform(click())

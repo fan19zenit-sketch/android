@@ -12,13 +12,15 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.DiffUtil
 import java.io.File
 
-class HistoryAdapter(
+internal class HistoryAdapter(
     private val onDeleteFromChat: (PhotoHistoryStore.Entry) -> Unit,
     private val onOpenPhoto: (PhotoHistoryStore.Entry) -> Unit,
     private val onRetry: (PhotoHistoryStore.Entry) -> Unit,
-) : ListAdapter<PhotoHistoryStore.Entry, HistoryAdapter.ViewHolder>(object : DiffUtil.ItemCallback<PhotoHistoryStore.Entry>() {
-    override fun areItemsTheSame(a: PhotoHistoryStore.Entry, b: PhotoHistoryStore.Entry) = a.id == b.id
-    override fun areContentsTheSame(a: PhotoHistoryStore.Entry, b: PhotoHistoryStore.Entry) = a == b
+    private val onOpenReport: (HistoryRow) -> Unit,
+    private val onRetryReport: (HistoryRow) -> Unit,
+) : ListAdapter<HistoryRow, HistoryAdapter.ViewHolder>(object : DiffUtil.ItemCallback<HistoryRow>() {
+    override fun areItemsTheSame(a: HistoryRow, b: HistoryRow) = a.id == b.id
+    override fun areContentsTheSame(a: HistoryRow, b: HistoryRow) = a == b
 }) {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -27,7 +29,9 @@ class HistoryAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-        holder.bind(getItem(position), onDeleteFromChat, onOpenPhoto, onRetry)
+        val row = getItem(position)
+        holder.bind(row.latest, onDeleteFromChat, onOpenPhoto, onRetry)
+        if (row.reportMode != null) holder.bindReport(row, onOpenReport, onRetryReport)
     }
 
     class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
@@ -113,17 +117,13 @@ class HistoryAdapter(
             }
 
             // A purchase message can contain the receipt and several purchase photographs.
-            val canDeleteFromChat = item.status == "sent" &&
-                !item.isPurchase && !item.chatDeleted &&
-                !item.jobId.isNullOrBlank() &&
-                !item.messageId.isNullOrBlank()
+            val canDeleteFromChat = item.canDeleteInChat()
             deleteButton.visibility = if (canDeleteFromChat) View.VISIBLE else View.GONE
             deleteButton.setOnClickListener {
                 onDeleteFromChat(item)
             }
-            retryButton?.visibility = if (item.photoContextAck == "invalid_context" ||
-                (item.jobId.isNullOrBlank() && !item.chatDeleted &&
-                item.status in setOf("needs_review", "error", "retrying") && File(item.photoPath).exists())) View.VISIBLE else View.GONE
+            retryButton?.visibility = if (item.photoContextAck == "invalid_context" || item.canRetryLocal())
+                View.VISIBLE else View.GONE
             retryButton?.setOnClickListener { onRetry(item) }
             itemView.findViewById<View>(R.id.rowActions)?.let { anchor ->
                 val retry = retryButton?.visibility == View.VISIBLE
@@ -149,6 +149,40 @@ class HistoryAdapter(
             itemView.setOnClickListener {
                 onOpenPhoto(item)
             }
+        }
+
+        fun bindReport(row: HistoryRow, onOpen: (HistoryRow) -> Unit, onRetry: (HistoryRow) -> Unit) {
+            val context = itemView.context
+            title.text = checkNotNull(row.reportMode).label
+            val delivered = row.deliveredCount
+            val complete = delivered == row.photos.size
+            val details = listOfNotNull(
+                PhotoHistoryStore.formatTimestamp(row.latest.capturedAt),
+                context.getString(R.string.history_report_draft).takeIf { row.hasDraft },
+                context.getString(R.string.history_report_deleted).takeIf { row.hasDeleted },
+            )
+            subtitle.text = details.joinToString("  ·  ")
+            status.text = listOfNotNull(
+                context.getString(R.string.history_report_progress, delivered, row.photos.size),
+                R.string.history_report_unknown.takeIf { row.hasUnconfirmed }?.let(context::getString),
+                R.string.history_status_error.takeIf { row.hasError }?.let(context::getString),
+            ).joinToString("\n")
+            status.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                context.getColor(if (complete) R.color.photo_success_surface else R.color.photo_tile))
+            status.setTextColor(context.getColor(when {
+                row.hasError || row.hasUnconfirmed -> R.color.sushi_rose
+                complete -> R.color.photo_success_text
+                else -> R.color.photo_muted
+            }))
+            deleteButton.visibility = View.GONE
+            val retry = row.photos.any { it.canRetryLocal() }
+            retryButton?.visibility = if (retry) View.VISIBLE else View.GONE
+            retryButton?.setOnClickListener { onRetry(row) }
+            itemView.findViewById<View>(R.id.rowActions)?.apply {
+                visibility = if (retry) View.VISIBLE else View.GONE
+                setOnClickListener { onRetry(row) }
+            }
+            itemView.setOnClickListener { onOpen(row) }
         }
     }
 }

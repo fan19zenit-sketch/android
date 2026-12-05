@@ -86,24 +86,12 @@ internal object LabCleaningChecklist {
     }
 }
 
-internal enum class ReportCameraHandoff {
-    WAITING_FOR_SERVER, SERVER_SAVED, RETURN_TO_PRODUCT;
-
-    companion object {
-        fun forRecord(status: String?, jobId: String?): ReportCameraHandoff = when {
-            !jobId.isNullOrBlank() -> SERVER_SAVED
-            status in setOf("queued", "sending", "retrying") -> WAITING_FOR_SERVER
-            else -> RETURN_TO_PRODUCT
-        }
-    }
-}
-
 internal data class ReportCameraState(
     val options: List<LabReportMode>,
     val mode: LabReportMode,
     val cleaning: LabReportSession.Cleaning?,
     val reminder: Boolean,
-    val waitingForServer: Boolean,
+    val cleaningPending: Boolean,
     val draft: PhotoRecordEntity?,
 ) {
     val cleaningActive: Boolean get() = mode == LabReportMode.CLEANING
@@ -119,38 +107,30 @@ internal class LabReportSession(private val context: Context) {
         get() = LabReportMode.entries.firstOrNull { it.name == prefs.getString("mode", null) } ?: LabReportMode.PRODUCT
         set(value) { prefs.edit().putString("mode", value.name).apply() }
 
-    private fun waitingForServer(allowed: Set<LabReportMode>): Boolean {
-        val id = prefs.getString("awaiting_delivery", null) ?: return false
-        val row = dao.getById(id)
-        if (ReportCameraHandoff.forRecord(row?.status, row?.jobId) == ReportCameraHandoff.WAITING_FOR_SERVER) {
-            val mode = row?.reportData?.let { runCatching { JSONObject(it).optString("mode") }.getOrNull() }
-            return allowed.any { it.wire == mode }
-        }
-        prefs.edit().remove("awaiting_delivery").putString("mode", LabReportMode.PRODUCT.name).apply()
-        return false
-    }
-
     fun cameraState(
         resetIdleMode: Boolean,
         currentCleaningShiftKey: String?,
         currentCleaningOperatorIds: Set<String>,
     ): ReportCameraState {
+        if (prefs.contains("awaiting_delivery")) returnToProduct()
         val allowed = ReportPilotAccess.modes(context)
         val storedCleaning = if (LabReportMode.CLEANING in allowed) cleaning() else null
-        val cleaning = storedCleaning?.takeIf { it.isCurrent(currentCleaningShiftKey, currentCleaningOperatorIds) }
+        val cleaning = storedCleaning?.takeIf {
+            !it.awaitingDelivery && it.isCurrent(currentCleaningShiftKey, currentCleaningOperatorIds)
+        }
         val isolated = LabReportMode.CLEANING in allowed && (cleaning != null ||
             storedCleaning == null && mode == LabReportMode.CLEANING)
-        val waiting = !isolated && waitingForServer(allowed)
         val draft = if (isolated) null else ReportPilotAccess.pendingDraft(context, dao)
-        if (resetIdleMode && storedCleaning == null && !isolated && !waiting && draft == null) mode = LabReportMode.PRODUCT
+        if (resetIdleMode && !isolated && draft == null) mode = LabReportMode.PRODUCT
         val current = if (isolated) LabReportMode.CLEANING
             else mode.takeIf { it in allowed && it != LabReportMode.CLEANING } ?: LabReportMode.PRODUCT
         val options = LabReportMode.entries.filter { it == LabReportMode.PRODUCT || it in allowed }
-        return ReportCameraState(options, current, cleaning, isolated && cleaningReminderRequired(cleaning), waiting, draft)
+        return ReportCameraState(options, current, cleaning, isolated && cleaningReminderRequired(cleaning),
+            storedCleaning?.blocksNewReport(currentCleaningShiftKey) == true, draft)
     }
 
-    fun submitted(id: String) {
-        prefs.edit().putString("awaiting_delivery", id).apply()
+    fun returnToProduct() {
+        prefs.edit().remove("awaiting_delivery").putString("mode", LabReportMode.PRODUCT.name).apply()
     }
 
     data class Cleaning(
@@ -158,9 +138,7 @@ internal class LabReportSession(private val context: Context) {
         val shiftKey: String,
         val operator: LabReportPerson,
         val completed: Int,
-        val delivered: Int,
         val awaitingDelivery: Boolean,
-        val needsAttention: Boolean,
         val totalSteps: Int,
         val lastPhotoStep: Int,
         val expectedPhotos: Int,
@@ -171,6 +149,9 @@ internal class LabReportSession(private val context: Context) {
 
         fun isCurrent(shiftKey: String?, operatorIds: Set<String>): Boolean =
             this.shiftKey == shiftKey && operator.id in operatorIds
+
+        fun blocksNewReport(currentShiftKey: String?): Boolean = awaitingDelivery &&
+            (currentShiftKey == null || shiftKey.substringBeforeLast('|') == currentShiftKey.substringBeforeLast('|'))
 
         fun captureJson(): String = reportJson(LabReportMode.CLEANING, operator)
             .put("checklistId", id).put("checklistIndex", step + 1).toString()
@@ -192,22 +173,22 @@ internal class LabReportSession(private val context: Context) {
         }.toSet()
         val consumed = captured + skipped
         val completed = (1..totalSteps).takeWhile { it in consumed }.size
-        val delivered = photos.asSequence().filter {
-            it.status == "sent" && !it.messageId.isNullOrBlank()
+        val settled = photos.asSequence().filter {
+            it.chatDeleted || it.status == "sent" && !it.messageId.isNullOrBlank()
         }.mapNotNull { it.cleaningStep }.toSet().size
         val awaitingDelivery = completed == totalSteps && last?.status != "cleaning_review"
-        if (awaitingDelivery && delivered == captured.size) {
+        if (awaitingDelivery && settled == captured.size) {
+            rememberCleaningSubmitted(data.getString("shift"))
             clearCleaning()
             return null
         }
         return Cleaning(id, data.getString("shift"), LabReportPerson.read(data.getJSONObject("operator")),
-            completed, delivered, awaitingDelivery,
-            photos.any { it.status in setOf("error", "needs_review", "delivery_unknown", "retrying") },
-            totalSteps, lastPhotoStep, captured.size)
+            completed, awaitingDelivery, totalSteps, lastPhotoStep, captured.size)
     }
 
     @Synchronized
     fun enterCleaning(currentShiftKey: String? = null, currentOperatorIds: Set<String> = emptySet()): Boolean {
+        if (cleaning()?.blocksNewReport(currentShiftKey) == true) return false
         val store = prefs
         val editor = store.edit().remove("cleaning_paused").remove("cleaning_reminder_seen")
         if (currentShiftKey != null) {
@@ -232,13 +213,6 @@ internal class LabReportSession(private val context: Context) {
 
     fun cancelCleaningReminder(): Boolean = cleaningReminderRequired() && clearCleaningState().commit()
 
-    fun retryCleaning(sessionId: String) {
-        dao.getCleaningPhotos(sessionId).filter { photo ->
-            photo.jobId == null && photo.status in setOf("error", "needs_review", "retrying") &&
-                java.io.File(photo.photoPath).isFile
-        }.forEach { dao.retryLocal(it.photoPath) }
-    }
-
     fun skipCleaningPhoto(): Boolean {
         val session = cleaning()?.takeIf { it.canSkip } ?: return false
         val data = prefs.getString("cleaning", null)?.let(::JSONObject) ?: return false
@@ -248,21 +222,31 @@ internal class LabReportSession(private val context: Context) {
         return prefs.edit().putString("cleaning", data.toString()).commit()
     }
 
+    @Synchronized
     fun finishCleaning(): Boolean {
         val session = cleaning()?.takeIf { it.readyToFinish } ?: return false
         if (dao.releaseCleaningPhoto(session.id, session.lastPhotoStep) != 1) return false
+        rememberCleaningSubmitted(session.shiftKey)
+        returnToProduct()
         return true
+    }
+
+    fun cleaningSubmitted(scope: String, day: String): Boolean =
+        prefs.getString("last_cleaning_day", null) == "$scope|$day"
+
+    private fun rememberCleaningSubmitted(shiftKey: String) {
+        prefs.edit().putString("last_cleaning_day", shiftKey.substringBeforeLast('|')).apply()
     }
 
     private fun clearCleaning() = clearCleaningState().apply()
 
     private fun clearCleaningState() =
         prefs.edit().remove("cleaning").remove("cleaning_paused").remove("cleaning_reminder_seen")
-            .putString("mode", LabReportMode.PRODUCT.name)
+            .apply { if (mode == LabReportMode.CLEANING) putString("mode", LabReportMode.PRODUCT.name) }
 
     fun bindCleaningToShift(shiftKey: String, operator: LabReportPerson): Boolean {
         val current = cleaning()
-        if (current != null) return current.shiftKey == shiftKey && current.operator.id == operator.id
+        if (current != null) return !current.awaitingDelivery && current.shiftKey == shiftKey && current.operator.id == operator.id
         val data = JSONObject().put("id", UUID.randomUUID().toString())
             .put("shift", shiftKey).put("operator", operator.json())
             .put(OPTIONAL_STEPS, ReportPilotAccess.allowsOptionalCleaning(context))

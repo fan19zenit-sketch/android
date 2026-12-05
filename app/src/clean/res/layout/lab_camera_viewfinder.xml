@@ -100,14 +100,6 @@
                 android:layout_height="wrap_content">
 
                 <androidx.appcompat.widget.AppCompatButton
-                    android:id="@id/labCleaningRetry"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="start|center_vertical"
-                    android:text="@string/lab_cleaning_retry"
-                    android:visibility="gone" />
-
-                <androidx.appcompat.widget.AppCompatButton
                     android:id="@id/labCleaningSkip"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

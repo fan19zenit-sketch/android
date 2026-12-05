@@ -38,12 +38,14 @@ class ConnectionPolicyTest {
             "GET" to "/cook-v2/branch-shift?deviceUuid=device-a&operationalDate=2026-11-06",
             "POST" to "/cook-v2/binding/initialize", "POST" to "/cook-v2/employees/manual",
             "POST" to "/cook-v2/employees/visibility",
-            "POST" to "/cook-v2/shifts", "POST" to "/cook-v2/shift-presence", "POST" to "/cook-v2/upload", "PUT" to "/cook-v2/photo-context")
+            "POST" to "/cook-v2/shifts", "POST" to "/cook-v2/shift-presence", "POST" to "/cook-v2/upload",
+            "POST" to "/cook-v2/report-upload", "PUT" to "/cook-v2/photo-context")
         routes.forEach { (method, path) ->
             assertEquals(listOf("$primary$path", "$reserve$path"), ConnectionPolicy.apiAddresses("$primary$path", method))
             assertEquals(listOf("$reserve$path", "$primary$path"), ConnectionPolicy.apiAddresses("$reserve$path", method))
         }
         for ((method, path) in listOf("POST" to "/cook-v2/photo-context", "DELETE" to "/cook-v2/shifts",
+            "GET" to "/cook-v2/report-upload", "POST" to "/cook-v2/report-upload?token=secret",
             "GET" to "/cook-v2/employees?deviceUuid=a&token=secret",
             "GET" to "/cook-v2/binding?deviceUuid=a&deviceUuid=b", "GET" to "/cook-v2/admin?deviceUuid=a")) {
             assertEquals(listOf("$primary$path"), ConnectionPolicy.apiAddresses("$primary$path", method))

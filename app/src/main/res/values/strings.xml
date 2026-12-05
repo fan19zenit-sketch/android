@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="report_waiting_for_server">Передаём отчёт на сервер</string>
+    <string name="lab_report_queued">Отчёт в очереди. Можно снимать дальше.</string>
+    <string name="lab_cleaning_already_queued">Отчёт уже в очереди. Ход отправки виден в истории.</string>
     <string name="device_mode_label">Какой это телефон?</string>
     <string name="device_mode_main">Основной телефон</string>
     <string name="device_mode_pizza">Телефон пицца-цеха</string>
@@ -36,6 +37,13 @@
     <string name="history_http_error">Ответ сервера: %1$d. Фото сохранено на телефоне</string>
     <string name="history_retry">Продолжить отправку</string>
     <string name="history_retry_confirm">Отправить это сохранённое фото? Снимок за прошлый день появится в чате сейчас. Повтор использует прежний ID отправки.</string>
+    <string name="history_report_retry_confirm">Продолжить отправку снимков с ошибкой? Если снимки были сделаны раньше, они появятся в чате сейчас. Повтор использует прежние ID отправки.</string>
+    <string name="history_report_progress">Доставлено %1$d из %2$d</string>
+    <string name="history_report_draft">Отчёт не завершён</string>
+    <string name="history_report_unknown">Доставка части снимков не подтверждена</string>
+    <string name="history_report_deleted">Есть удалённые снимки</string>
+    <string name="history_report_photo_label">%1$s · %2$s</string>
+    <string name="history_open_photo">Открыть фото</string>
     <string name="history_confirm_delete">Удалить это фото из рабочего чата?</string>
     <string name="history_summary">В чате: %1$d   ·   В пути: %2$d   ·   Проверить: %3$d</string>
     <string name="history_filter_all">Все</string>
@@ -129,16 +137,12 @@
     <string name="lab_cleaning_entry_start">Начать</string>
     <string name="lab_cleaning_camera_reminder">Протрите объектив камеры смартфона, чтобы фотографии были чёткими. При съёмке держите телефон ровно</string>
     <string name="lab_cleaning_camera_reminder_start">Готово, начать фотоотчёт</string>
+    <string name="lab_cleaning_evening_reminder">Проведите вечерний фотоотчёт</string>
     <string name="lab_cleaning_cancel">Отмена</string>
     <string name="lab_cleaning_start_error">Не удалось начать чек-лист. Повторите попытку</string>
     <string name="lab_cleaning_save_error">Не удалось сохранить шаг. Повторите попытку</string>
     <string name="lab_cleaning_saved_on_device">Сохранено на устройстве</string>
     <string name="lab_cleaning_locked">Завершите вечерний фотоотчёт, чтобы вернуться к камере</string>
-    <string name="lab_cleaning_delivered">Доставлено %1$d из %2$d</string>
-    <string name="lab_cleaning_waiting_title">Отправляем вечерний фотоотчёт</string>
-    <string name="lab_cleaning_waiting_message">Камера откроется после доставки всех снимков</string>
-    <string name="lab_cleaning_retry">Повторить</string>
-    <string name="lab_cleaning_retry_message">Часть снимков ждёт подтверждения. Проверьте сеть и повторите отправку.</string>
     <string name="lab_cleaning_back">Назад</string>
     <string name="lab_cleaning_retake_cancel">Отмена</string>
     <string name="lab_cleaning_finish">Готово</string>

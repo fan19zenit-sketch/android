@@ -6,13 +6,18 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.work.WorkManager
 import kotlinx.coroutines.*
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -98,6 +103,39 @@ class DiagnosticsRecoveryTest {
             PhotoApi.execute(request, transport).use { assertEquals(429, it.code) }
             assertEquals(1, addressed.size)
         }
+    }
+
+    @Test fun lostReportAcknowledgementReusesItsMultipartBodyAndAllowsTheNextPhoto() {
+        val requests = mutableListOf<Pair<Request, String>>()
+        val reportPath = "/cook-v2/report-upload"
+        val transport = PhotoApi.client.newBuilder().addInterceptor { chain ->
+            // Record the received body before dropping the acknowledgement. No sockets are opened.
+            val request = chain.request()
+            val buffer = Buffer()
+            requireNotNull(request.body).writeTo(buffer)
+            requests.add(request to buffer.readUtf8())
+            if (requests.size == 1) throw SocketTimeoutException("fixture: acknowledgement lost after acceptance")
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(202).message("Accepted")
+                .body("{}".toResponseBody()).build()
+        }.build()
+        fun upload(path: String, id: String): Request {
+            val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+                .addFormDataPart("clientUploadId", id)
+                .addFormDataPart("deviceUuid", "fixture-device")
+                .build()
+            return Request.Builder().url("${AppPrefs.DEFAULT_BACKEND_URL}$path").post(body).build()
+        }
+        PhotoApi.execute(upload(reportPath, "stable-report"), transport).use { assertEquals(202, it.code) }
+        PhotoApi.execute(upload("/upload-v2", "next-product"), transport).use { assertEquals(202, it.code) }
+
+        assertEquals(3, requests.size)
+        val (first, retry, next) = requests
+        assertEquals(setOf("194-55-235-241.sslip.io", "app.sushigohub.ru"), setOf(first.first.url.host, retry.first.url.host))
+        assertTrue(first.first.url.encodedPath.endsWith(reportPath))
+        assertTrue(retry.first.url.encodedPath.endsWith(reportPath))
+        assertEquals(first.second, retry.second)
+        assertTrue(next.first.url.encodedPath.endsWith("/upload-v2"))
+        assertTrue(next.second.contains("next-product"))
     }
 
     @Test fun manualUploadDoesNotDependOnWorkerAndConcurrentAttemptsDoNotDuplicate() = runBlocking {

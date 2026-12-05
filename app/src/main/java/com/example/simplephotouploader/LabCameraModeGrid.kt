@@ -7,7 +7,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.LinearLayout
-import android.widget.Space
 import androidx.appcompat.widget.AppCompatButton
 import androidx.core.view.children
 
@@ -26,12 +25,11 @@ internal fun LinearLayout.renderLabReportModes(
     selected: LabReportMode,
     onSelect: (LabReportMode) -> Unit,
 ) {
-    val topModes = listOf(LabReportMode.CLEANING, LabReportMode.PURCHASE)
-        .map { it.takeIf { mode -> mode in options } } + listOf(null)
+    val topModes = listOf(LabReportMode.CLEANING, LabReportMode.PURCHASE).filter { it in options }
     val captureModes = listOf(LabReportMode.PRODUCT, LabReportMode.WASTE, LabReportMode.PREPARATION)
-        .map { it.takeIf { mode -> mode in options } }
+        .filter { it in options }
     findViewById<LinearLayout>(R.id.labReportTopRow).apply {
-        visibility = if (topModes.all { it == null }) View.GONE else View.VISIBLE
+        visibility = if (topModes.isEmpty()) View.GONE else View.VISIBLE
         populateModeRow(topModes, selected, onSelect)
     }
     findViewById<LinearLayout>(R.id.labReportCaptureRow).populateModeRow(captureModes, selected, onSelect)
@@ -62,16 +60,13 @@ private fun LinearLayout.fitModeLabels(width: Int) {
 }
 
 private fun LinearLayout.populateModeRow(
-    slots: List<LabReportMode?>,
+    slots: List<LabReportMode>,
     selected: LabReportMode,
     onSelect: (LabReportMode) -> Unit,
 ) {
     removeAllViews()
     slots.forEachIndexed { index, mode ->
-        val slot = if (mode == null) {
-            Space(context).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-        } else {
-            AppCompatButton(context).apply {
+        val slot = AppCompatButton(context).apply {
                 stylePhotoButton()
                 text = mode.label
                 textSize = MODE_LABEL_SP
@@ -84,7 +79,6 @@ private fun LinearLayout.populateModeRow(
                 setPadding(labelPadding, context.photoDp(8), labelPadding, context.photoDp(8))
                 isSelected = mode == selected
                 setOnClickListener { onSelect(mode) }
-            }
         }
         addView(slot, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply {
             if (index > 0) marginStart = context.photoDp(MODE_CELL_GAP_DP)

@@ -31,6 +31,10 @@ object PhotoHistoryStore {
         val captureAuthor: String? = null,
         val reportTitle: String? = null,
         val isPurchase: Boolean = false,
+        val cleaningSession: String? = null,
+        val cleaningStep: Int? = null,
+        val purchaseId: String? = null,
+        val purchaseIndex: Int? = null,
     )
 
     internal fun addQueued(
@@ -394,6 +398,10 @@ object PhotoHistoryStore {
             captureAuthor = captureAuthor,
             reportTitle = if (entity.reportDraft != null || entity.reportData != null) labHistoryTitle(entity, captureAuthor) else null,
             isPurchase = entity.purchaseId != null,
+            cleaningSession = entity.cleaningSession,
+            cleaningStep = entity.cleaningStep,
+            purchaseId = entity.purchaseId,
+            purchaseIndex = entity.purchaseIndex,
         )
     }
 }
