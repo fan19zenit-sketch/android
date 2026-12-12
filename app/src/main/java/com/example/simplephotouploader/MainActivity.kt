@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private var refreshJob: Job? = null
     private var cameraQueueJob: Job? = null
     private var cameraQueue = CameraQueueSummary()
+    private val uploadWindow = CameraUploadWindow()
     private var cookMode = false
     private var currentBinding: CookBinding? = null
     private var currentBindingScope: String? = null
@@ -210,12 +211,16 @@ class MainActivity : AppCompatActivity() {
         refreshJob = scope.launch {
             var nextQueueCheck = android.os.SystemClock.elapsedRealtime() + 30_000L
             while (isActive) {
-                if (BuildConfig.FLAVOR == "clean" && cameraQueue.queued > 0 &&
-                    android.os.SystemClock.elapsedRealtime() >= nextQueueCheck) {
-                    // WorkManager may be deferred even while the camera remains on screen.
+                if (BuildConfig.FLAVOR == "clean") {
+                    val now = android.os.SystemClock.elapsedRealtime()
                     val settings = RemoteSupport.settings(applicationContext)
-                    nextQueueCheck = android.os.SystemClock.elapsedRealtime() + settings.retrySeconds * 1_000L
-                    if (!settings.uploadsPaused) UploadCoordinator.kick(applicationContext)
+                    val queued = cameraQueue.queued > 0
+                    previewView.keepScreenOn = uploadWindow.hold(now, queued, settings.uploadsPaused)
+                    if (queued && !settings.uploadsPaused && now >= nextQueueCheck) {
+                        // WorkManager may be deferred even while the camera remains on screen.
+                        nextQueueCheck = now + settings.retrySeconds * 1_000L
+                        UploadCoordinator.kick(applicationContext)
+                    }
                 }
                 updateCameraStatus()
                 setCaptureEnabled(imageCapture != null && !captures.busy)
@@ -305,6 +310,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         if (BuildConfig.FLAVOR == "clean") {
+            previewView.keepScreenOn = false
             rotationListener.disable()
             physicalRotation = null
         }

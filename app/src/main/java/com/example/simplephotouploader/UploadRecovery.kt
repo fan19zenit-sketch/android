@@ -14,3 +14,18 @@ internal class UploadRecovery {
 
     fun clear() { retryAt = 0L }
 }
+
+/** Give an active camera time for two normal retry intervals, never hold it open indefinitely. */
+internal class CameraUploadWindow {
+    private var startedAt: Long? = null
+
+    fun hold(now: Long, queued: Boolean, paused: Boolean): Boolean {
+        if (!queued) {
+            startedAt = null
+            return false
+        }
+        if (paused) return false
+        val start = startedAt ?: now.also { startedAt = it }
+        return now - start < 90_000L
+    }
+}

@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UploadRecoveryTest {
+    @Test fun cameraStaysOnOnlyForTheFirstNinetySecondsOfAnUploadQueue() {
+        val window = CameraUploadWindow()
+        assertFalse(window.hold(0, queued = false, paused = false))
+        assertTrue(window.hold(100, queued = true, paused = false))
+        assertTrue(window.hold(60_100, queued = true, paused = false))
+        assertFalse(window.hold(63_100, queued = true, paused = true))
+        assertFalse(window.hold(90_100, queued = true, paused = false))
+        assertFalse(window.hold(600_100, queued = true, paused = false))
+        assertFalse(window.hold(601_100, queued = false, paused = false))
+        assertTrue(window.hold(602_100, queued = true, paused = false))
+    }
+
     @Test fun delayedWorkerAndCameraShareOneRetryDeadline() {
         val gate = UploadRecovery()
         assertTrue(gate.ready(500))
