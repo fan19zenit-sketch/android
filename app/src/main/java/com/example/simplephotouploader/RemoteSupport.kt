@@ -224,15 +224,35 @@ object RemoteSupport {
         val recentFailures = journal.filter { it.optString("error").isNotEmpty() }.takeLast(4)
         val priority = recentFailures.map { it.optString("id") }.toSet()
         val events = recentFailures + journal.filterNot { it.optString("id") in priority }.take(12 - recentFailures.size)
-        val response = post("heartbeat", JSONObject().put("device", device).put("diagnostics", diagnostics(context))
+        val snapshot = diagnostics(context)
+        val response = post("heartbeat", JSONObject().put("device", device).put("diagnostics", snapshot)
             .put("cook_diagnostics", cookDiagnostics(context))
             .put("diagnostic_schema", 2).put("network", DiagnosticJournal.network(context)).put("events", JSONArray(events)),
             identity.getProperty("token"))
         applyResponse(context, response)
+        val queued = snapshot.optInt("queued")
+        prefs.edit().putInt("reported_queue", queued).apply()
+        if (BuildConfig.FLAVOR == "clean" && queued > 0 && !PhotoQueueStore.hasItems(context)) {
+            queueDrained(context)
+        }
         val ack = response.optJSONArray("ack_events")
         if (ack != null) {
             val sentIds = events.map { it.getString("id") }.toSet()
             DiagnosticJournal.acknowledge(context, (0 until ack.length()).map { ack.optString(it) }.toSet().intersect(sentIds))
+        }
+    }
+
+    fun queueDrained(context: Context) {
+        if (prefs(context).getInt("reported_queue", 0) <= 0) return
+        // Never block the upload mutex on a diagnostic HTTP call.
+        App.ioScope.launch {
+            runCatching { refreshQueueIfNeeded(context.applicationContext) }
+        }
+    }
+
+    @Synchronized private fun refreshQueueIfNeeded(context: Context) {
+        if (prefs(context).getInt("reported_queue", 0) > 0 && !PhotoQueueStore.hasItems(context)) {
+            sync(context, force = true)
         }
     }
 

@@ -4,6 +4,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.work.*
 import kotlinx.coroutines.Dispatchers
@@ -47,13 +48,21 @@ class PhotoUploadWorker(context: Context, params: WorkerParameters) : CoroutineW
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        UploadCoordinator.process(applicationContext)
-        Result.success()
+        try {
+            UploadCoordinator.process(applicationContext)
+            Result.success()
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            RemoteSupport.event(applicationContext, "queue_processing_error")
+            Result.retry()
+        }
     }
 }
 
 object UploadCoordinator {
     private val mutex = Mutex()
+    private val recovery = UploadRecovery()
     private val kicked = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun kick(context: Context) {
@@ -81,11 +90,20 @@ object UploadCoordinator {
             if (dao.queuedCount() > 0) QueueRetryWorker.schedule(applicationContext, false).result.get()
             return
         }
-        val startedAt = android.os.SystemClock.elapsedRealtime()
-        for (queued in dao.getQueuedRecords().filter { onlyPath == null || it.photoPath == onlyPath }) {
+        val startedAt = SystemClock.elapsedRealtime()
+        if (BuildConfig.FLAVOR == "clean" && onlyPath == null && !recovery.ready(startedAt)) {
+            // A diagnostic heartbeat can run an extra worker before the durable retry.
+            if (dao.queuedCount() > 0) {
+                QueueRetryWorker.schedule(applicationContext, false, recovery.remainingSeconds(startedAt)).result.get()
+            }
+            return
+        }
+        val records = dao.getQueuedRecords().filter { onlyPath == null || it.photoPath == onlyPath }
+        var acknowledged = false
+        for (queued in records) {
             kotlin.coroutines.coroutineContext.ensureActive()
             if (RemoteSupport.settings(applicationContext).uploadsPaused) break
-            if (android.os.SystemClock.elapsedRealtime() - startedAt > 180_000) break
+            if (SystemClock.elapsedRealtime() - startedAt > 180_000) break
             val item = dao.getByPhotoPath(queued.photoPath) ?: continue
             if (!UploadPolicy.mayUpload(item.jobId, item.status, item.chatDeleted)) {
                 dao.setQueuedState(item.photoPath, false)
@@ -147,6 +165,8 @@ object UploadCoordinator {
                             }
                             // Commit acknowledgement before cleanup or scheduling other work.
                             dao.acknowledgeUpload(item.photoPath, jobId)
+                            acknowledged = true
+                            recovery.clear()
                             item.photoContext?.let { context ->
                                 val resolution = PhotoContextAcknowledgement.resolution(payload, item.id)
                                 if (resolution == null || dao.acknowledgePhotoContext(item.id, context, resolution) != 1) {
@@ -172,13 +192,20 @@ object UploadCoordinator {
                 }
                 PhotoHistoryStore.markRetry(applicationContext, item.photoPath, error.message)
                 updateStatus(applicationContext, R.string.status_retrying)
+                val delay = RemoteSupport.settings(applicationContext).retrySeconds
+                recovery.defer(SystemClock.elapsedRealtime(), delay)
+                QueueRetryWorker.schedule(applicationContext, false, delay).result.get()
                 RemoteSupport.check(applicationContext, force = true)
                 RemoteSupport.checkImmediately(applicationContext)
                 // One network failure is sufficient; do not multiply timeouts by the queue size.
-                break
+                return
             }
         }
-        if (dao.getQueuedPaths().isNotEmpty()) QueueRetryWorker.schedule(applicationContext, false).result.get()
+        if (dao.queuedCount() > 0) {
+            QueueRetryWorker.schedule(applicationContext, false).result.get()
+        } else if (BuildConfig.FLAVOR == "clean" && acknowledged) {
+            RemoteSupport.queueDrained(applicationContext)
+        }
     }
 
     private fun updateStatus(applicationContext: Context, resource: Int) {

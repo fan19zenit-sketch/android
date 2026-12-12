@@ -204,7 +204,15 @@ class MainActivity : AppCompatActivity() {
             }
         }
         refreshJob = scope.launch {
+            var nextQueueCheck = android.os.SystemClock.elapsedRealtime() + 30_000L
             while (isActive) {
+                if (BuildConfig.FLAVOR == "clean" && cameraQueue.queued > 0 &&
+                    android.os.SystemClock.elapsedRealtime() >= nextQueueCheck) {
+                    // WorkManager may be deferred even while the camera remains on screen.
+                    val settings = RemoteSupport.settings(applicationContext)
+                    nextQueueCheck = android.os.SystemClock.elapsedRealtime() + settings.retrySeconds * 1_000L
+                    if (!settings.uploadsPaused) UploadCoordinator.kick(applicationContext)
+                }
                 updateCameraStatus()
                 setCaptureEnabled(imageCapture != null && !captures.busy)
                 if (cookMode) refreshCookPanel()

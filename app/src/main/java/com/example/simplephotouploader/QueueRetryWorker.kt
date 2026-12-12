@@ -27,13 +27,14 @@ class QueueRetryWorker(context: Context, params: WorkerParameters) : Worker(cont
                     .build()
             )
 
-        fun schedule(context: Context, sync: Boolean): Operation =
+        fun schedule(context: Context, sync: Boolean,
+                     delaySeconds: Long = RemoteSupport.settings(context).retrySeconds): Operation =
             WorkManager.getInstance(context).enqueueUniqueWork(
                 if (sync) "photo-status-retry-kick" else "photo-upload-retry-kick",
                 ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<QueueRetryWorker>()
                     .setInputData(workDataOf("sync" to sync))
-                    .setInitialDelay(RemoteSupport.settings(context).retrySeconds, TimeUnit.SECONDS)
+                    .setInitialDelay(delaySeconds, TimeUnit.SECONDS)
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                     .build()
             )
