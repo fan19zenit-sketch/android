@@ -12,6 +12,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        if (BuildConfig.FLAVOR == "clean") androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(photoTheme())
         if (BuildConfig.BUILD_TYPE == "localtest") return
         CookShiftPresenceWorker.schedule(this)
         val prefs = getSharedPreferences(AppPrefs.PREFS, MODE_PRIVATE)

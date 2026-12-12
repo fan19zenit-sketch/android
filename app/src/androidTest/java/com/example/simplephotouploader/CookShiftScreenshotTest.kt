@@ -57,11 +57,37 @@ class CookShiftScreenshotTest {
     private fun choose(value: String) = onView(allOf(withText(value), isAssignableFrom(RadioButton::class.java)))
         .perform(scrollTo(), click())
 
+    @Test fun captureKitLight() {
+        require(BuildConfig.BUILD_TYPE == "preview")
+        val setup = Intent(context, SetupActivity::class.java).putExtra(SetupActivity.EXTRA_FORCE_EDIT, true)
+        val oldMode = context.photoTheme()
+        try {
+            ActivityScenario.launch<SetupActivity>(setup).use {
+                onView(androidx.test.espresso.matcher.ViewMatchers.withId(R.id.kitThemeButton)).perform(click())
+                onView(withText("Светлая")).perform(click())
+                waitFor("Подключение")
+                androidx.test.espresso.Espresso.closeSoftKeyboard()
+                save("23-setup-light")
+                it.onActivity { screen ->
+                    check(screen.getColor(R.color.photo_background) == 0xFFF4F3F2.toInt())
+                }
+            }
+            captureWorkflow(cookPanelsOnly = false)
+        } finally {
+            context.getSharedPreferences("photo_appearance", Context.MODE_PRIVATE).edit().putInt("mode", oldMode).commit()
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(oldMode)
+            }
+        }
+    }
+
+    @Test fun captureKitReports() = captureWorkflow(cookPanelsOnly = true, reports = true)
+
     @Test fun captureProductWorkflow() = captureWorkflow(cookPanelsOnly = false)
 
     @Test fun captureCookPanels() = captureWorkflow(cookPanelsOnly = true)
 
-    private fun captureWorkflow(cookPanelsOnly: Boolean) {
+    private fun captureWorkflow(cookPanelsOnly: Boolean, reports: Boolean = false) {
         require(BuildConfig.BUILD_TYPE == "preview")
         val inst = InstrumentationRegistry.getInstrumentation()
         inst.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.CAMERA)
@@ -84,6 +110,12 @@ class CookShiftScreenshotTest {
         local.edit().remove(CookOfflineSelectionCache.KEY).remove("current_photo_author").commit()
         check(CookDeviceRosterCache(local).save(binding, people))
         check(CookLocalSession.cache(context).save(CachedCookShift(binding, shift, people)))
+        if (reports) {
+            ReportPilotAccess.remember(context, AppPrefs.DEVICE_MODE_MAIN, CookCapabilities(
+                roster = true, shift = true, photoContext = true,
+                photoReportModes = LabReportMode.entries.map { it.wire }.toSet()))
+            LabReportSession(context).returnToProduct()
+        }
         val source = File(context.cacheDir, "design-product.jpg")
         inst.context.assets.open("product-fixture.jpg").use { input -> source.outputStream().use { input.copyTo(it) } }
         val dao = PilotDatabase.get(context).photoRecordDao()
@@ -132,6 +164,38 @@ class CookShiftScreenshotTest {
                     android.util.Log.i("DesignMetrics", "preview fraction=$fraction bottom=$bottom dp")
                     if (portrait && activity.resources.configuration.fontScale <= 1.0f) check(fraction >= 0.70)
                 }
+                if (reports) {
+                    LabReportMode.entries.forEach { waitFor(it.label) }
+                    save("20-camera-modes")
+                    val confirm = androidx.test.espresso.matcher.ViewMatchers.withId(R.id.labCleaningEntryConfirm)
+                    onView(withText("Чистота")).perform(click())
+                    onView(confirm).check(matches(isDisplayed()))
+                    save("22-cleaning")
+                    onView(androidx.test.espresso.matcher.ViewMatchers.withId(R.id.labCleaningEntryCancel)).perform(click())
+                    onView(withText("Закупки")).perform(click())
+                    onView(confirm).perform(click())
+                    waitFor("Отчёт по закупкам")
+                    androidx.test.espresso.Espresso.closeSoftKeyboard()
+                    save("22-purchase")
+                    onView(androidx.test.espresso.matcher.ViewMatchers.withId(R.id.labPurchaseSetupCancel)).perform(click())
+                    waitFor("Заготовки")
+                    for (mode in listOf(LabReportMode.PREPARATION, LabReportMode.WASTE)) {
+                        onView(withText(mode.label)).perform(click())
+                        val shutter = onView(androidx.test.espresso.matcher.ViewMatchers.withId(R.id.captureButton))
+                        SystemClock.sleep(650)
+                        shutter.perform(click())
+                        waitFor("Отправить")
+                        androidx.test.espresso.Espresso.closeSoftKeyboard()
+                        save("21-" + mode.wire)
+                        onView(androidx.test.espresso.matcher.ViewMatchers.withId(R.id.labReportBack)).perform(click())
+                        waitFor(mode.label)
+                        check(ReportPilotAccess.pendingDraft(context, dao) == null)
+                    }
+                    return
+                }
+                scenario.onActivity { screen ->
+                    check(screen.getColor(R.color.photo_background) == 0xFF151418.toInt())
+                }
                 save("11-camera")
                 onView(withText("Сидорова Мария")).perform(click()); save("12a-operator")
                 onView(withText("Петрова Анна")).perform(click()); save("12-one-shot")
@@ -179,6 +243,11 @@ class CookShiftScreenshotTest {
                 .putExtra(PhotoViewerActivity.EXTRA_STATUS, "sent")).use { save("17-viewer") }
             ActivityScenario.launch(SupportActivity::class.java).use { save("18-support") }
         } finally {
+            if (reports) {
+                ReportPilotAccess.remember(context, AppPrefs.DEVICE_MODE_MAIN, CookCapabilities(
+                    roster = true, shift = true, photoContext = true, photoReportModes = emptySet()))
+                LabReportSession(context).returnToProduct()
+            }
             fixtures.forEach { dao.deleteByPhotoPath(it.photoPath); File(it.photoPath).delete() }
             source.delete()
             CookLocalSession.cache(context).clear()

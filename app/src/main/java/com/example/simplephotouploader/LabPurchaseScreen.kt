@@ -148,6 +148,7 @@ internal class LabPurchaseScreen(private val activity: MainActivity) {
         }
         val amount = fields.addReportFormField(R.id.labPurchaseAmountInput,
             activity.getText(R.string.lab_purchase_setup_amount), null, InputType.TYPE_CLASS_TEXT).apply {
+            if (BuildConfig.FLAVOR == "clean") sushiFont(R.attr.sushiNumberFont)
             // Keep pasted comma and dot values intact while requesting a decimal keyboard.
             setRawInputType(InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
             imeOptions = EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NO_EXTRACT_UI

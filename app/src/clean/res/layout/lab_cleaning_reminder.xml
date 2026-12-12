@@ -3,7 +3,7 @@
     android:id="@id/labCleaningReminder"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/photo_panel"
+    android:background="@color/photo_background"
     android:clickable="true"
     android:gravity="center_horizontal"
     android:orientation="vertical"
@@ -28,7 +28,9 @@
                 android:layout_gravity="center"
                 android:breakStrategy="balanced"
                 android:hyphenationFrequency="none"
-                android:fontFamily="@font/manrope_heading"
+                android:fontFamily="@font/golos_label"
+                android:padding="22dp"
+                android:background="@drawable/clean_card_background"
                 android:gravity="center"
                 android:maxWidth="480dp"
                 android:text="@string/lab_cleaning_camera_reminder"
@@ -39,7 +41,7 @@
 
     <androidx.appcompat.widget.AppCompatButton
         android:id="@id/labCleaningReminderStart"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
         android:text="@string/lab_cleaning_camera_reminder_start"

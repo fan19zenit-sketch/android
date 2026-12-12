@@ -67,12 +67,12 @@ private fun LinearLayout.populateModeRow(
     removeAllViews()
     slots.forEachIndexed { index, mode ->
         val slot = AppCompatButton(context).apply {
-                stylePhotoButton()
+                stylePhotoButton(primary = BuildConfig.FLAVOR == "clean" && mode == selected)
                 text = mode.label
                 textSize = MODE_LABEL_SP
                 maxLines = 1
                 gravity = Gravity.CENTER
-                setBackgroundResource(R.drawable.lab_report_mode_background)
+                if (BuildConfig.FLAVOR != "clean") setBackgroundResource(R.drawable.lab_report_mode_background)
                 val extraInset = context.photoDp(3)
                 background = InsetDrawable(background, 0, extraInset, 0, extraInset)
                 val labelPadding = context.photoDp(MODE_LABEL_PADDING_DP)

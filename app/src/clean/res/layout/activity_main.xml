@@ -1,4 +1,5 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/sushi_ink"
@@ -8,7 +9,8 @@
         android:id="@+id/headerSubtitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="44dp" android:gravity="center_vertical" android:paddingHorizontal="16dp" android:textColor="#FFFFFF" android:fontFamily="@font/manrope_heading" android:textSize="20sp" />
+        android:drawableStart="@drawable/sg_brand_small" android:drawablePadding="10dp"
+        android:minHeight="52dp" android:gravity="center_vertical" android:paddingHorizontal="16dp" android:textColor="#FFFFFF" app:fontFamily="@font/unbounded_heading" android:textSize="17sp" />
 
     <TextView
         android:id="@+id/versionText"

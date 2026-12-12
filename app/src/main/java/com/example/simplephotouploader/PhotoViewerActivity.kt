@@ -9,6 +9,10 @@ import androidx.appcompat.app.AppCompatActivity
 import java.io.File
 
 class PhotoViewerActivity : AppCompatActivity() {
+    init {
+        if (BuildConfig.FLAVOR == "clean") delegate.localNightMode = androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+    }
+
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

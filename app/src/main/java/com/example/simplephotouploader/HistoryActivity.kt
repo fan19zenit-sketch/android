@@ -32,6 +32,7 @@ class HistoryActivity : AppCompatActivity() {
     private var renderJob: Job? = null
     private var scrollAfterFilter = false
     private var filter = HistoryOrder.Filter.ALL
+    private var styledFilter: HistoryOrder.Filter? = null
     private var sharingDiagnostics = false
     private var downloadingUpdate = false
 
@@ -45,6 +46,7 @@ class HistoryActivity : AppCompatActivity() {
             filter = HistoryOrder.Filter.ALL
         }
 
+        if (BuildConfig.FLAVOR == "clean") findViewById<TextView>(R.id.tvHistoryHeader).sushiFont(R.attr.sushiHeadingFont)
         val backButton = findViewById<Button>(R.id.btnBack)
         val emptyText = findViewById<TextView>(R.id.tvEmpty)
         val recycler = findViewById<RecyclerView>(R.id.recyclerHistory)
@@ -77,6 +79,7 @@ class HistoryActivity : AppCompatActivity() {
                 if (!downloadingUpdate) AppUpdater.available(this@HistoryActivity)?.let {
                     add(getString(R.string.support_install, it.optString("version_name")) to ::installUpdate)
                 }
+                if (BuildConfig.FLAVOR == "clean") add("Оформление" to { choosePhotoTheme() })
                 add(getString(R.string.history_change_city) to ::changeCity)
             }
             showPhotoChoices(getString(R.string.app_version, BuildConfig.VERSION_NAME), actions.map { it.first }) { index ->
@@ -160,6 +163,8 @@ class HistoryActivity : AppCompatActivity() {
             findViewById<Button>(R.id.btnHistoryAttention).apply {
                 if (BuildConfig.FLAVOR != "clean") text = getString(R.string.history_filter_attention, attentionCount)
             }
+            if (BuildConfig.FLAVOR == "clean" && styledFilter == filter) return@launch
+            styledFilter = filter
             val progressFilter = HistoryOrder.Filter.IN_PROGRESS
             val attentionFilter = HistoryOrder.Filter.ATTENTION
             if (BuildConfig.FLAVOR == "clean") findViewById<Button>(R.id.btnHistoryProgress).text = "В пути"
@@ -169,9 +174,8 @@ class HistoryActivity : AppCompatActivity() {
                     if (BuildConfig.FLAVOR == "clean") {
                         isEnabled = true
                         isSelected = filter == value
-                        backgroundTintList = android.content.res.ColorStateList.valueOf(
-                            getColor(if (isSelected) R.color.sushi_pink else R.color.photo_tile))
-                        setTextColor(getColor(if (isSelected) R.color.photo_on_pink else R.color.photo_text))
+                        stylePhotoButton(primary = isSelected)
+                        setPadding(photoDp(2), 0, photoDp(2), 0)
                     } else isEnabled = filter != value
                 }
             }

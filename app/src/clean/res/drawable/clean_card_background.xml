@@ -1,5 +1,5 @@
 <shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="@color/clean_surface_card" />
-    <corners android:radius="20dp" />
+    <gradient android:angle="270" android:startColor="@color/kit_card_top" android:endColor="@color/kit_card_bottom" />
+    <corners android:radius="22dp" />
     <stroke android:width="1dp" android:color="@color/photo_line" />
 </shape>

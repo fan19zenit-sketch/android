@@ -61,6 +61,9 @@ class SetupActivity : AppCompatActivity() {
         }
 
         if (isCleanApp) {
+            findViewById<TextView>(R.id.tvTitle).sushiFont(R.attr.sushiHeadingFont)
+            button.stylePhotoButton(primary = true)
+            findViewById<android.view.View>(R.id.kitThemeButton).setOnClickListener { choosePhotoTheme() }
             instructions.text = getString(R.string.setup_instructions_clean)
             findViewById<TextView>(R.id.tvDeviceMode).visibility = android.view.View.VISIBLE
             deviceModeGroup.visibility = android.view.View.VISIBLE

@@ -34,6 +34,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
+    init {
+        if (BuildConfig.FLAVOR == "clean") delegate.localNightMode = androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+    }
+
     companion object {
         private const val PROMPTED_REPORT_KEY = "prompted_report_id"
         private val captures = CaptureGate()
@@ -1116,7 +1120,7 @@ class MainActivity : AppCompatActivity() {
                 if (primary) {
                     val inset = photoDp(3)
                     background = android.graphics.drawable.InsetDrawable(background, 0, inset, 0, inset)
-                } else setBackgroundResource(R.drawable.lab_report_mode_background)
+                } else if (BuildConfig.FLAVOR != "clean") setBackgroundResource(R.drawable.lab_report_mode_background)
                 setPadding(photoDp(10), photoDp(4), photoDp(10), photoDp(4))
                 setOnClickListener {
                     if (captures.busy || reportState == null) return@setOnClickListener
@@ -1222,6 +1226,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun authorSurface(active: Boolean): android.graphics.drawable.Drawable {
+        if (BuildConfig.FLAVOR == "clean") {
+            val inset = photoDp(3)
+            return android.graphics.drawable.InsetDrawable(kitButton(primary = false), 0, inset, 0, inset)
+        }
         val density = resources.displayMetrics.density
         val fill = android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = 13f * density

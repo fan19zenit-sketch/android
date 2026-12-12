@@ -1,19 +1,22 @@
 <resources>
-    <style name="Theme.SimplePhotoUploader" parent="Theme.MaterialComponents.NoActionBar">
-        <item name="colorPrimary">@color/clean_pink</item>
+    <style name="Theme.SimplePhotoUploader" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/kit_focus</item>
         <item name="colorPrimaryVariant">@color/clean_pink_dark</item>
-        <item name="colorSecondary">@color/clean_pink</item>
+        <item name="colorSecondary">@color/kit_focus</item>
         <item name="colorOnPrimary">@color/photo_on_pink</item>
         <item name="colorSurface">@color/clean_surface_card</item>
         <item name="colorOnSurface">@color/photo_text</item>
-        <item name="android:statusBarColor">@color/clean_black</item>
-        <item name="android:navigationBarColor">@color/clean_black</item>
+        <item name="android:statusBarColor">@color/photo_background</item>
+        <item name="android:navigationBarColor">@color/photo_background</item>
+        <item name="android:windowLightStatusBar">@bool/kit_light</item>
+        <item name="android:windowLightNavigationBar">@bool/kit_light</item>
         <item name="android:windowBackground">@color/clean_surface</item>
         <item name="colorOnSecondary">@color/photo_on_pink</item>
         <item name="buttonStyle">@style/Widget.Photo.Button</item>
         <item name="android:fontFamily">@font/golos_body</item>
         <item name="fontFamily">@font/golos_body</item>
-        <item name="sushiHeadingFont">@font/manrope_heading</item>
+        <item name="sushiHeadingFont">@font/unbounded_heading</item>
+        <item name="sushiNumberFont">@font/manrope_heading</item>
         <item name="sushiLabelFont">@font/golos_label</item>
     </style>
     <style name="Theme.SimplePhotoUploader.NoActionBar" parent="Theme.SimplePhotoUploader" />

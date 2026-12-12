@@ -1,9 +1,10 @@
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/photo_background" android:fillViewport="true">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
         android:orientation="vertical" android:padding="18dp">
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="@string/support_title" android:textSize="26sp" android:textColor="@color/photo_text" android:fontFamily="@font/manrope_heading" />
+            android:text="@string/support_title" android:textSize="23sp" android:textColor="@color/photo_text" app:fontFamily="@font/unbounded_heading" />
         <TextView android:id="@+id/supportDevice" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="8dp" android:textSize="14sp" android:textColor="@color/photo_muted" />
         <Button android:id="@+id/supportShare" style="@style/Widget.Photo.Button"
@@ -13,7 +14,7 @@
         <TextView android:id="@+id/supportQueue" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:visibility="gone" />
         <TextView android:id="@+id/supportStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="12dp" android:textSize="14sp" android:textColor="@color/photo_muted" />
+            android:layout_marginTop="16dp" android:padding="16dp" android:background="@drawable/clean_card_background" android:textSize="14sp" android:textColor="@color/photo_muted" />
         <TextView android:id="@+id/supportSettings" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:visibility="gone" />
         <Button android:id="@+id/supportCheck" style="@style/Widget.MaterialComponents.Button.OutlinedButton" android:layout_width="match_parent" android:layout_height="wrap_content"

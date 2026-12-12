@@ -3,7 +3,7 @@
     android:id="@id/labCameraControls"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/sushi_ink"
+    android:background="@color/photo_background"
     android:gravity="center"
     android:orientation="vertical"
     android:paddingHorizontal="8dp"
@@ -11,8 +11,8 @@
 
     <com.google.android.material.imageview.ShapeableImageView
         android:id="@id/settingsButton"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:clickable="true"
         android:contentDescription="@string/camera_history_label"
         android:focusable="true"
@@ -43,6 +43,7 @@
         android:layout_width="match_parent"
         android:layout_height="48dp"
         android:gravity="center"
+        android:background="@drawable/clean_card_background"
         android:text="Смена"
         android:textColor="@color/photo_text"
         android:textStyle="bold"
