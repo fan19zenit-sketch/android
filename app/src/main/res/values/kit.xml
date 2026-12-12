@@ -1,0 +1,13 @@
+<resources>
+    <!-- Fallbacks for shared code; the clean flavor supplies Sushi Go 4 tokens. -->
+    <item type="id" name="kitThemeButton" />
+    <color name="kit_card_top">@color/photo_panel</color>
+    <color name="kit_card_bottom">@color/photo_panel</color>
+    <color name="kit_field">@color/photo_panel</color>
+    <color name="kit_field_line">@color/photo_line</color>
+    <color name="kit_focus">@color/sushi_pink</color>
+    <color name="kit_edge">@color/photo_line</color>
+    <color name="kit_pink_edge">@color/sushi_pink</color>
+    <color name="kit_shadow">@color/photo_background</color>
+    <attr name="sushiNumberFont" format="reference" />
+</resources>

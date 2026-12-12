@@ -18,6 +18,14 @@ This builds on the shipped 3.1 branch, not the outdated Android source on `main`
 
 ## Endpoints
 
+From clean 3.3.23 (20261208, 2026-12-12), the app uses the numeric
+address encoded in the primary sslip.io host only on an UnknownHostException.
+The HTTPS URL, certificate validation, backup hostname and capture identity do not
+change. While a local upload is queued, the visible camera can keep the display on
+for up to 90 seconds to allow two default retries. No wake lock in the background;
+sleep or loss of connectivity can still postpone delivery. The host topology below
+is historical: the two names resolved to different IPs during this check.
+
 Primary: `https://194-55-235-241.sslip.io/mobile-api` and `/mobile-support`.
 Reserve: `https://app.sushigohub.ru/photo-api` and `/photo-support`.
 APK mirrors: primary `/downloads/<filename>.apk`, reserve `/photo-downloads/<filename>.apk`.

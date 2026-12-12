@@ -18,6 +18,10 @@ internal fun Context.createPhotoConfirmation(@StringRes title: Int, onConfirm: (
     val body = LayoutInflater.from(this).inflate(R.layout.lab_cleaning_entry_sheet, null)
     body.findViewById<TextView>(R.id.labCleaningEntryTitle).apply {
         setText(title)
+        if (BuildConfig.FLAVOR == "clean") {
+            sushiFont(R.attr.sushiHeadingFont)
+            textSize = 20f
+        }
         ViewCompat.setAccessibilityHeading(this, true)
     }
     val dialog = AlertDialog.Builder(this).setView(body).create()
@@ -68,7 +72,7 @@ internal fun AlertDialog.showCenteredPhotoDialog(): AlertDialog {
         setGravity(Gravity.CENTER)
         setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
             WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
-        setBackgroundDrawable(GradientDrawable().apply {
+        setBackgroundDrawable(if (BuildConfig.FLAVOR == "clean") context.kitCard() else GradientDrawable().apply {
             cornerRadius = context.photoDp(24).toFloat()
             setColor(context.getColor(R.color.photo_panel))
         })

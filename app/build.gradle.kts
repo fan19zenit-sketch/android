@@ -28,8 +28,8 @@ android {
         create("clean") {
             dimension = "track"
             applicationId = "com.example.photovchistotu"
-            versionCode = 20261207
-            versionName = "3.3.22"
+            versionCode = 20261208
+            versionName = "3.3.23"
             manifestPlaceholders["appLabel"] = "Фото в чистоту"
         }
     }

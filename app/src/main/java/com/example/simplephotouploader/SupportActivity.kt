@@ -24,6 +24,11 @@ class SupportActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_support)
+        if (BuildConfig.FLAVOR == "clean") {
+            findViewById<Button>(R.id.supportShare).stylePhotoButton(primary = true)
+            findViewById<Button>(R.id.supportCheck).stylePhotoButton()
+            findViewById<Button>(R.id.supportUpdate).stylePhotoButton()
+        }
         findViewById<Button>(R.id.supportBack).setOnClickListener { finish() }
         findViewById<Button>(R.id.supportCheck).setOnClickListener {
             if (checking) return@setOnClickListener

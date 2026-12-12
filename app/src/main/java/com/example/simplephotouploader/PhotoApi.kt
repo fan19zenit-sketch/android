@@ -11,6 +11,7 @@ object PhotoApi {
     @Volatile private var preferredBase: String? = null
     @Volatile private var preferredAt: Long = 0
     val client: OkHttpClient = OkHttpClient.Builder()
+        .dns(PhotoDns.resolver)
         .followSslRedirects(false)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)

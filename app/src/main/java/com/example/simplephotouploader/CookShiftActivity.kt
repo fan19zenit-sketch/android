@@ -3,7 +3,6 @@ package com.example.simplephotouploader
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.StateListDrawable
 import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.View
@@ -92,7 +91,7 @@ class CookShiftActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         pickedPrimaryCook = savedInstanceState?.getString("picked_primary_cook")
         window.statusBarColor = paper
-        window.navigationBarColor = Color.rgb(17, 17, 17)
+        window.navigationBarColor = if (branded) paper else Color.rgb(17, 17, 17)
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(16), dp(18), dp(16))
@@ -193,7 +192,7 @@ class CookShiftActivity : AppCompatActivity() {
 
     private fun label(text: String, size: Float, color: Int = ink): TextView = TextView(this).apply {
         this.text = text
-        textSize = if (branded && size >= 20f) 26f else size
+        textSize = if (branded && size >= 20f) 23f else size
         if (size >= 20f) {
             if (BuildConfig.FLAVOR == "clean") sushiFont(R.attr.sushiHeadingFont)
             else setTypeface(typeface, Typeface.BOLD)
@@ -203,21 +202,15 @@ class CookShiftActivity : AppCompatActivity() {
     }
 
     private fun choiceTint() = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-        if (branded) intArrayOf(getColor(R.color.sushi_pink), getColor(R.color.photo_muted)) else intArrayOf(Color.rgb(224, 83, 153), Color.GRAY))
+        if (branded) intArrayOf(getColor(R.color.kit_focus), getColor(R.color.photo_muted)) else intArrayOf(Color.rgb(224, 83, 153), Color.GRAY))
 
     private fun RadioButton.styleChoice() {
         if (BuildConfig.FLAVOR != "clean") return
-        fun card(color: Int, selected: Boolean = false) = GradientDrawable().apply {
-            cornerRadius = dp(12).toFloat(); setColor(color)
-            if (selected) setStroke(dp(2), getColor(R.color.sushi_pink))
-        }
-        background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_checked), card(getColor(R.color.photo_selected), selected = true))
-            addState(intArrayOf(), card(getColor(R.color.photo_tile)))
-        }
+        background = kitButton(primary = false, choice = android.R.attr.state_checked)
         buttonDrawable = null
-        sushiFont(R.attr.sushiLabelFont)
-        gravity = if (text.toString().toIntOrNull() != null) Gravity.CENTER else Gravity.START or Gravity.CENTER_VERTICAL
+        val number = text.toString().toIntOrNull() != null
+        sushiFont(if (number) R.attr.sushiNumberFont else R.attr.sushiLabelFont)
+        gravity = if (number) Gravity.CENTER else Gravity.START or Gravity.CENTER_VERTICAL
         setPadding(dp(14), dp(4), dp(14), dp(4))
         minHeight = dp(48)
         layoutParams = RadioGroup.LayoutParams(RadioGroup.LayoutParams.MATCH_PARENT, RadioGroup.LayoutParams.WRAP_CONTENT)
@@ -586,18 +579,16 @@ class CookShiftActivity : AppCompatActivity() {
         val updateRows = mutableListOf<() -> Unit>()
         val roster = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setColor(getColor(R.color.photo_panel))
-                setStroke(dp(1), getColor(R.color.photo_line))
-            }
+            background = kitCard()
+            elevation = dp(4).toFloat()
+            clipToOutline = true
         }
         members.forEachIndexed { index, id ->
             if (index > 0) roster.addView(shiftDivider(section = false))
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                minimumHeight = dp(56)
+                minimumHeight = dp(64)
                 setPadding(dp(14), dp(10), dp(14), dp(10))
             }
             val name = people[id]?.let(::displayName) ?: "Сотрудник"
@@ -629,7 +620,8 @@ class CookShiftActivity : AppCompatActivity() {
                         else -> null
                     }
                 }.joinToString(" · ")
-                roleText.setTextColor(getColor(if (selected) R.color.sushi_pink else R.color.photo_muted))
+                roleText.setTextColor(getColor(if (selected) R.color.kit_focus else R.color.photo_muted))
+                row.setBackgroundColor(if (selected) getColor(R.color.photo_selected) else Color.TRANSPARENT)
                 dot?.isChecked = selected
                 if (dot != null) {
                     row.isSelected = selected
@@ -1118,9 +1110,9 @@ class CookShiftActivity : AppCompatActivity() {
                 inputType = android.text.InputType.TYPE_CLASS_TEXT or
                     android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS or android.text.InputType.TYPE_TEXT_VARIATION_PERSON_NAME
                 background = GradientDrawable().apply {
-                    cornerRadius = dp(12).toFloat()
-                    setColor(paper)
-                    setStroke(dp(1), getColor(R.color.photo_line))
+                    cornerRadius = dp(14).toFloat()
+                    setColor(getColor(R.color.kit_field))
+                    setStroke(dp(1), getColor(R.color.kit_field_line))
                 }
                 setPadding(dp(14), dp(10), dp(14), dp(10))
                 minHeight = dp(48)

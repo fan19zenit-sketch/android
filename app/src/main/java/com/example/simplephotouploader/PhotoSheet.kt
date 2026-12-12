@@ -21,6 +21,7 @@ import kotlin.math.roundToInt
 internal fun Context.photoDp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
 private fun Context.photoTile(primary: Boolean): RippleDrawable {
+    if (BuildConfig.FLAVOR == "clean") return kitButton(primary)
     fun tile(color: Int, outlined: Boolean = false) = GradientDrawable().apply {
         cornerRadius = photoDp(14).toFloat()
         setColor(getColor(color))
@@ -73,7 +74,7 @@ internal fun AlertDialog.showPhotoSheet(): AlertDialog {
         setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         setBackgroundDrawable(GradientDrawable().apply {
-            val radius = context.photoDp(24).toFloat()
+            val radius = context.photoDp(28).toFloat()
             cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
             setColor(context.getColor(R.color.photo_panel))
         })
@@ -86,7 +87,14 @@ internal fun AlertDialog.showPhotoSheet(): AlertDialog {
         window?.setLayout(context.photoDp(minOf(context.resources.configuration.screenWidthDp, 580)),
             WindowManager.LayoutParams.WRAP_CONTENT)
         getButton(AlertDialog.BUTTON_POSITIVE)?.takeIf { it.visibility == View.VISIBLE }?.stylePhotoButton(primary = true)
-        getButton(AlertDialog.BUTTON_NEGATIVE)?.takeIf { it.visibility == View.VISIBLE }?.stylePhotoButton()
+        getButton(AlertDialog.BUTTON_NEGATIVE)?.takeIf { it.visibility == View.VISIBLE }?.apply {
+            stylePhotoButton()
+            (layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.marginEnd = context.photoDp(8)
+        }
+        findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.apply {
+            sushiFont(R.attr.sushiHeadingFont)
+            textSize = 19f
+        }
     }
     return this
 }
@@ -111,7 +119,7 @@ internal fun Context.showPhotoChoices(
     body.addView(TextView(this).apply {
         text = title
         setTextColor(getColor(R.color.photo_text))
-        textSize = 24f
+        textSize = 21f
         sushiFont(R.attr.sushiHeadingFont)
         ViewCompat.setAccessibilityHeading(this, true)
         setPadding(0, 0, 0, photoDp(8))

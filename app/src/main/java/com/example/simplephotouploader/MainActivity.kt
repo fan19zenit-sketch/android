@@ -34,6 +34,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
+    init {
+        if (BuildConfig.FLAVOR == "clean") delegate.localNightMode = androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+    }
+
     companion object {
         private const val PROMPTED_REPORT_KEY = "prompted_report_id"
         private val captures = CaptureGate()
@@ -61,6 +65,7 @@ class MainActivity : AppCompatActivity() {
     private var refreshJob: Job? = null
     private var cameraQueueJob: Job? = null
     private var cameraQueue = CameraQueueSummary()
+    private val uploadWindow = CameraUploadWindow()
     private var cookMode = false
     private var currentBinding: CookBinding? = null
     private var currentBindingScope: String? = null
@@ -206,12 +211,16 @@ class MainActivity : AppCompatActivity() {
         refreshJob = scope.launch {
             var nextQueueCheck = android.os.SystemClock.elapsedRealtime() + 30_000L
             while (isActive) {
-                if (BuildConfig.FLAVOR == "clean" && cameraQueue.queued > 0 &&
-                    android.os.SystemClock.elapsedRealtime() >= nextQueueCheck) {
-                    // WorkManager may be deferred even while the camera remains on screen.
+                if (BuildConfig.FLAVOR == "clean") {
+                    val now = android.os.SystemClock.elapsedRealtime()
                     val settings = RemoteSupport.settings(applicationContext)
-                    nextQueueCheck = android.os.SystemClock.elapsedRealtime() + settings.retrySeconds * 1_000L
-                    if (!settings.uploadsPaused) UploadCoordinator.kick(applicationContext)
+                    val queued = cameraQueue.queued > 0
+                    previewView.keepScreenOn = uploadWindow.hold(now, queued, settings.uploadsPaused)
+                    if (queued && !settings.uploadsPaused && now >= nextQueueCheck) {
+                        // WorkManager may be deferred even while the camera remains on screen.
+                        nextQueueCheck = now + settings.retrySeconds * 1_000L
+                        UploadCoordinator.kick(applicationContext)
+                    }
                 }
                 updateCameraStatus()
                 setCaptureEnabled(imageCapture != null && !captures.busy)
@@ -301,6 +310,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         if (BuildConfig.FLAVOR == "clean") {
+            previewView.keepScreenOn = false
             rotationListener.disable()
             physicalRotation = null
         }
@@ -1116,7 +1126,7 @@ class MainActivity : AppCompatActivity() {
                 if (primary) {
                     val inset = photoDp(3)
                     background = android.graphics.drawable.InsetDrawable(background, 0, inset, 0, inset)
-                } else setBackgroundResource(R.drawable.lab_report_mode_background)
+                } else if (BuildConfig.FLAVOR != "clean") setBackgroundResource(R.drawable.lab_report_mode_background)
                 setPadding(photoDp(10), photoDp(4), photoDp(10), photoDp(4))
                 setOnClickListener {
                     if (captures.busy || reportState == null) return@setOnClickListener
@@ -1222,6 +1232,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun authorSurface(active: Boolean): android.graphics.drawable.Drawable {
+        if (BuildConfig.FLAVOR == "clean") {
+            val inset = photoDp(3)
+            return android.graphics.drawable.InsetDrawable(kitButton(primary = false), 0, inset, 0, inset)
+        }
         val density = resources.displayMetrics.density
         val fill = android.graphics.drawable.GradientDrawable().apply {
             cornerRadius = 13f * density

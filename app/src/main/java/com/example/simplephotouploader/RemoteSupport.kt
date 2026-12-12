@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit
 object RemoteSupport {
     const val BASE_URL = "https://194-55-235-241.sslip.io/mobile-support"
     private val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
+        .dns(PhotoDns.resolver)
         .readTimeout(15, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false)
         .eventListenerFactory { it.request().tag(ConnectionTrace::class.java) ?: okhttp3.EventListener.NONE }.build()

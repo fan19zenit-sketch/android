@@ -32,6 +32,11 @@ internal class LabReportFormView(
     val fields = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(context.photoDp(20), context.photoDp(24), context.photoDp(20), context.photoDp(20))
+        if (BuildConfig.FLAVOR == "clean") {
+            background = context.kitCard()
+            elevation = context.photoDp(4).toFloat()
+            setPadding(context.photoDp(16), context.photoDp(18), context.photoDp(16), context.photoDp(22))
+        }
         isFocusableInTouchMode = true
     }
     val footer = LinearLayout(context).apply {
@@ -45,14 +50,19 @@ internal class LabReportFormView(
         val scroll = ScrollView(context).apply {
             clipToPadding = false
             addView(FrameLayout(context).apply {
-                addView(fields, FrameLayout.LayoutParams(width, -2, gravity))
+                addView(fields, FrameLayout.LayoutParams(width, -2, gravity).apply {
+                    if (BuildConfig.FLAVOR == "clean") {
+                        val margin = context.photoDp(16)
+                        setMargins(margin, margin, margin, margin)
+                    }
+                })
             }, FrameLayout.LayoutParams(-1, -2))
         }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         fields.addView(TextView(context).apply {
             text = title
             setTextColor(context.getColor(R.color.photo_text))
-            textSize = titleSizeSp
+            textSize = if (BuildConfig.FLAVOR == "clean") minOf(titleSizeSp, 23f) else titleSizeSp
             sushiFont(R.attr.sushiHeadingFont)
             ViewCompat.setAccessibilityHeading(this, true)
         })
@@ -101,13 +111,17 @@ internal fun LinearLayout.addReportFormField(fieldId: Int, label: CharSequence, 
         }
         gravity = Gravity.START or if (multiline) Gravity.TOP else Gravity.CENTER_VERTICAL
         if (limit != null) filters = arrayOf(InputFilter.LengthFilter(limit))
+        if (BuildConfig.FLAVOR == "clean" && input and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_NUMBER) {
+            sushiFont(R.attr.sushiNumberFont)
+        }
         textSize = REPORT_FORM_INPUT_TEXT_SIZE
+        setHintTextColor(context.getColor(R.color.photo_muted))
         minimumHeight = context.photoDp(60)
         setTextColor(context.getColor(R.color.photo_text))
         backgroundTintList = null
         background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), context.reportFormBackground(R.color.sushi_pink))
-            addState(intArrayOf(), context.reportFormBackground(R.color.photo_line))
+            addState(intArrayOf(android.R.attr.state_focused), context.reportFormBackground(R.color.kit_focus))
+            addState(intArrayOf(), context.reportFormBackground(R.color.kit_field_line))
         }
         setPadding(context.photoDp(14), context.photoDp(12), context.photoDp(14), context.photoDp(12))
     }.also { addView(it, LinearLayout.LayoutParams(-1, -2)) }
@@ -115,7 +129,7 @@ internal fun LinearLayout.addReportFormField(fieldId: Int, label: CharSequence, 
 
 internal fun Context.reportFormBackground(border: Int) = GradientDrawable().apply {
     cornerRadius = photoDp(14).toFloat()
-    setColor(getColor(R.color.photo_panel))
+    setColor(getColor(R.color.kit_field))
     setStroke(photoDp(1), getColor(border))
 }
 
@@ -123,7 +137,7 @@ internal fun Context.reportFormAction(label: CharSequence, primary: Boolean, act
     text = label
     textSize = 17f
     stylePhotoButton(primary)
-    if (!primary) {
+    if (!primary && BuildConfig.FLAVOR != "clean") {
         background = RippleDrawable(ColorStateList.valueOf(0x28F975B1), reportFormBackground(R.color.photo_action_outline), null)
     }
     minimumHeight = photoDp(56)

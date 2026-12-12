@@ -1,0 +1,23 @@
+<resources>
+    <!-- Sushi Go UI Kit 4.0: light -->
+    <bool name="kit_light">true</bool>
+    <color name="photo_background">#F4F3F2</color>
+    <color name="photo_panel">#FFFFFF</color>
+    <color name="photo_tile">#EFEDED</color>
+    <color name="photo_line">#E4E0DF</color>
+    <color name="photo_action_outline">#D8D3D5</color>
+    <color name="photo_text">#1D1B20</color>
+    <color name="photo_muted">#6D666B</color>
+    <color name="photo_selected">#FCE4EF</color>
+    <color name="photo_success_surface">#DDF7F0</color>
+    <color name="photo_success_text">#096D5D</color>
+    <color name="kit_card_top">#FFFFFF</color>
+    <color name="kit_card_bottom">#FCFAFB</color>
+    <color name="kit_focus">#AC3475</color>
+    <color name="kit_field">#FBFAFA</color>
+    <color name="kit_field_line">#8B7C84</color>
+    <color name="kit_edge">#D8D3D5</color>
+    <color name="kit_pink_edge">#D34B8B</color>
+    <color name="kit_shadow">#D4CFD1</color>
+    <color name="sushi_rose">#AC3475</color>
+</resources>
