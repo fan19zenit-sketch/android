@@ -1,5 +1,5 @@
 <resources>
-    <!-- Sushi Go UI Kit 4.0: dark -->
+    <!-- Sushi Go UI Kit 4.1.0: dark -->
     <bool name="kit_light">false</bool>
     <color name="photo_background">#151418</color>
     <color name="photo_panel">#252429</color>
@@ -20,4 +20,6 @@
     <color name="kit_pink_edge">#BE487F</color>
     <color name="kit_shadow">#100F12</color>
     <color name="sushi_rose">#FF9AC6</color>
+    <color name="kit_pink_stroke">#FF9AC9</color>
+    <color name="kit_sheen">#10FFFFFF</color>
 </resources>
