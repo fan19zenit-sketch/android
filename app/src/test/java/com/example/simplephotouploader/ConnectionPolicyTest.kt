@@ -27,6 +27,24 @@ class ConnectionPolicyTest {
         assertFalse(ConnectionPolicy.message("tls_failed", "01234567").contains("secret"))
     }
 
+    @Test fun capabilitiesAcceptsOnlyTheDeviceAndPackagingQueriesSentByTheApp() {
+        val primary = AppPrefs.DEFAULT_BACKEND_URL + "/cook-v2/capabilities"
+        val reserve = ConnectionPolicy.RESERVE_API + "/cook-v2/capabilities"
+        for (suffix in listOf("", "?deviceUuid=device-a", "?deviceUuid=device-a&packagingStatus=1",
+            "?packagingStatus=1&deviceUuid=device-a")) {
+            assertEquals(listOf(primary + suffix, reserve + suffix), ConnectionPolicy.apiAddresses(primary + suffix, "GET"))
+            assertEquals(listOf(reserve + suffix, primary + suffix), ConnectionPolicy.apiAddresses(reserve + suffix, "GET"))
+            assertEquals(listOf(primary + suffix), ConnectionPolicy.apiAddresses(primary + suffix, "POST"))
+        }
+        for (bad in listOf("deviceUuid=", "deviceUuid", "deviceUuid=%20", "packagingStatus=1",
+            "deviceUuid=a&deviceUuid=b", "deviceUuid=a&packagingStatus=0", "deviceUuid=a&packagingStatus",
+            "deviceUuid=a&packagingStatus=1&packagingStatus=1", "deviceUuid=a&token=x",
+            "deviceUuid=a&packagingStatus=1&token=x", "deviceUuid=a#other")) {
+            val url = "$primary?$bad"
+            assertEquals(listOf(url), ConnectionPolicy.apiAddresses(url, "GET"))
+        }
+    }
+
     @Test fun cookRoutesFailOverOnlyForKnownMethodAndQuery() {
         val primary = AppPrefs.DEFAULT_BACKEND_URL
         val reserve = ConnectionPolicy.RESERVE_API

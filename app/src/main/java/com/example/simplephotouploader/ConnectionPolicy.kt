@@ -23,9 +23,19 @@ object ConnectionPolicy {
             "/cook-v2/shifts", "/cook-v2/branch-shift" -> setOf("deviceUuid", "operationalDate")
             else -> emptySet()
         }
-        val queryAllowed = if (method == "GET" && expectedQuery.isNotEmpty())
-            parsed.queryParameterNames == expectedQuery && expectedQuery.all { parsed.queryParameterValues(it).size == 1 }
-        else parsed.query == null
+        val queryAllowed = when {
+            method == "GET" && path == "/cook-v2/capabilities" && parsed.query != null -> {
+                val keys = parsed.queryParameterNames
+                val device = parsed.queryParameterValues("deviceUuid").singleOrNull()
+                parsed.fragment == null && !device.isNullOrBlank() &&
+                    (keys == setOf("deviceUuid") ||
+                        (keys == setOf("deviceUuid", "packagingStatus") &&
+                            parsed.queryParameterValues("packagingStatus") == listOf("1")))
+            }
+            method == "GET" && expectedQuery.isNotEmpty() -> parsed.queryParameterNames == expectedQuery &&
+                expectedQuery.all { parsed.queryParameterValues(it).size == 1 }
+            else -> parsed.query == null
+        }
         val job = "/upload-jobs/[0-9a-fA-F-]{36}"
         val allowed = queryAllowed && when (method) {
             "POST" -> path in setOf("/register-device", "/upload-v2", "/cook-v2/upload", "/cook-v2/report-upload",
