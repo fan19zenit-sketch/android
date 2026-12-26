@@ -8,6 +8,8 @@
     <color name="kit_focus">@color/sushi_pink</color>
     <color name="kit_edge">@color/photo_line</color>
     <color name="kit_pink_edge">@color/sushi_pink</color>
+    <color name="kit_pink_stroke">@color/sushi_pink</color>
+    <color name="kit_sheen">@android:color/transparent</color>
     <color name="kit_shadow">@color/photo_background</color>
     <attr name="sushiNumberFont" format="reference" />
 </resources>

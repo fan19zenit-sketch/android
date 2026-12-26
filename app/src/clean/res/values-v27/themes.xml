@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.SimplePhotoUploader" parent="Theme.PhotoBase">
+        <item name="android:windowLightNavigationBar">@bool/kit_light</item>
+    </style>
+</resources>

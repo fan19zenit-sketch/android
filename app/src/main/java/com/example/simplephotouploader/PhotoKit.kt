@@ -32,35 +32,50 @@ internal fun Context.kitCard() = GradientDrawable(GradientDrawable.Orientation.T
     setStroke(photoDp(1), getColor(R.color.photo_line))
 }
 
-// The pressed face moves inside the same hit area. No animation or layout pass is required.
+// Kit 4.1. Draw depth and key travel inside the original bounds, even for checked radio buttons.
 internal fun Context.kitButton(primary: Boolean, choice: Int = android.R.attr.state_selected): RippleDrawable {
+    val depth = photoDp(if (primary) 3 else 2)
+    val line = photoDp(1)
     fun surface(vararg stops: Int) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, stops).apply {
         cornerRadius = photoDp(14).toFloat()
     }
-    fun plain(color: Int) = surface(getColor(color), getColor(color))
-    fun face(pressed: Boolean, highlighted: Boolean) = when {
-        primary -> surface(0xFFFFA6CF.toInt(), 0xFFFF91C0.toInt(), 0xFFFB7AB5.toInt(), 0xFFF773AD.toInt())
-            .apply { setStroke(photoDp(1), 0x66FFFFFF) }
-        highlighted -> plain(R.color.photo_selected).apply { setStroke(photoDp(2), getColor(R.color.kit_focus)) }
-        else -> surface(getColor(R.color.kit_card_top), getColor(R.color.kit_card_bottom))
-            .apply { setStroke(photoDp(1), getColor(if (pressed) R.color.kit_focus else R.color.kit_edge)) }
-    }
-    fun raised(pressed: Boolean, highlighted: Boolean = false) =
-        LayerDrawable(arrayOf(plain(if (primary) R.color.kit_pink_edge else R.color.kit_shadow),
-            face(pressed, highlighted))).apply {
-            val depth = photoDp(if (primary) 3 else 2)
+    fun solid(color: Int) = surface(getColor(color), getColor(color))
+    fun raised(pressed: Boolean = false, selected: Boolean = false, focused: Boolean = false): LayerDrawable {
+        val travel = if (pressed) photoDp(2) else 0
+        val edge = when {
+            focused || selected -> R.color.kit_focus
+            primary -> R.color.kit_pink_stroke
+            else -> R.color.kit_edge
+        }
+        val face = when {
+            primary -> surface(0xFFFFA6CF.toInt(), 0xFFFF91C0.toInt(), 0xFFFB7AB5.toInt(), 0xFFF773AD.toInt())
+            selected -> solid(R.color.photo_selected)
+            else -> surface(getColor(R.color.kit_card_top), getColor(R.color.kit_card_bottom))
+        }
+        face.setStroke(if (selected || focused) photoDp(2) else line, getColor(edge))
+        val rim = solid(if (primary) R.color.kit_pink_edge else R.color.kit_shadow)
+        val inset = if (selected || focused) photoDp(2) else line
+        val highlight = GradientDrawable().apply {
+            cornerRadius = (photoDp(14) - inset).toFloat()
+            setStroke(line, if (primary) 0x55FFFFFF else getColor(R.color.kit_sheen))
+        }
+        return LayerDrawable(arrayOf(rim, face, highlight)).apply {
+            paddingMode = LayerDrawable.PADDING_MODE_STACK
             setLayerInset(0, 0, depth, 0, 0)
-            setLayerInset(1, 0, if (pressed) depth else 0, 0, if (pressed) 0 else depth)
+            setLayerInset(1, 0, travel, 0, depth - travel)
+            setLayerInset(2, inset, travel + inset, inset, depth - travel + inset)
         }
-    val states = StateListDrawable().apply {
-        addState(intArrayOf(-android.R.attr.state_enabled), plain(R.color.photo_tile))
-        if (!primary) {
-            addState(intArrayOf(choice, android.R.attr.state_pressed), raised(true, true))
-            addState(intArrayOf(choice), raised(false, true))
-            addState(intArrayOf(android.R.attr.state_focused), raised(false, true))
-        }
-        addState(intArrayOf(android.R.attr.state_pressed), raised(true))
-        addState(intArrayOf(), raised(false))
     }
-    return RippleDrawable(ColorStateList.valueOf(0x28000000), states, null)
+    val states = StateListDrawable().apply {
+        addState(intArrayOf(-android.R.attr.state_enabled), solid(R.color.photo_tile))
+        if (!primary) {
+            addState(intArrayOf(choice, android.R.attr.state_pressed), raised(pressed = true, selected = true))
+            addState(intArrayOf(choice), raised(selected = true))
+        }
+        addState(intArrayOf(android.R.attr.state_pressed), raised(pressed = true))
+        addState(intArrayOf(android.R.attr.state_focused), raised(focused = true))
+        addState(intArrayOf(), raised())
+    }
+    val ripple = if (primary) 0x2020101B else 0x22F975B1
+    return RippleDrawable(ColorStateList.valueOf(ripple), states, null)
 }
