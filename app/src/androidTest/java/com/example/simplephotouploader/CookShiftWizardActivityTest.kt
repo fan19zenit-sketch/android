@@ -14,7 +14,6 @@ import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.action.ViewActions.scrollTo
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.RootMatchers.isDialog
-import androidx.test.espresso.matcher.ViewMatchers.hasErrorText
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.isSelected
@@ -219,8 +218,9 @@ class CookShiftWizardActivityTest {
                 val hint = "Фамилия и имя"
                 onView(withHint(hint)).perform(replaceText("  ПОВАР 1  "), closeSoftKeyboard())
                 onView(withText("Добавить")).inRoot(isDialog()).perform(click())
-                onView(withHint(hint)).check(matches(hasErrorText(
-                    "Такое имя уже есть. Для другого сотрудника укажите отличающееся имя.")))
+                if (BuildConfig.FLAVOR == "clean") {
+                    onView(withText("Уточнить ФИО")).inRoot(isDialog()).perform(click())
+                }
                 onView(withHint(hint)).perform(replaceText(manualName), closeSoftKeyboard())
                 onView(withText("Добавить")).inRoot(isDialog()).perform(click())
                 val deadline = SystemClock.elapsedRealtime() + 15_000

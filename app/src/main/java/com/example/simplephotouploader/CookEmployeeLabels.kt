@@ -14,6 +14,17 @@ object CookEmployeeLabels {
     fun nameExists(name: String, roster: List<CookEmployee>): Boolean =
         normalized(name).isNotEmpty() && roster.any { normalized(it.displayName) == normalized(name) }
 
+    fun candidates(name: String, roster: List<CookEmployee>): List<CookEmployee> {
+        fun parts(value: String) = normalized(value).replace('ё', 'е').split(" ")
+        val entered = parts(name)
+        if (entered.first().isBlank()) return emptyList()
+        return roster.filter { person ->
+            val stored = parts(person.displayName)
+            entered == stored || (minOf(entered.size, stored.size) == 2 &&
+                maxOf(entered.size, stored.size) == 3 && entered.take(2) == stored.take(2))
+        }
+    }
+
     fun compact(person: CookEmployee, roster: List<CookEmployee>): String {
         fun shortName(name: String) = name.trim().split(Regex("\\s+")).take(2).joinToString(" ")
         val name = shortName(person.displayName)

@@ -683,7 +683,9 @@ class CookShiftActivity : AppCompatActivity() {
                 else showPhotoChoices("Роль сотрудника", available.map { it.label }) { i -> choose(available[i].role) }
             }.apply { isEnabled = !busy })
             content.addView(action(getString(R.string.cook_shift_create_employee)) {
-                addEmployee(shiftRoles = roles) { person, role ->
+                addEmployee(shiftRoles = roles, canReuse = { person, role ->
+                    person.id !in members && role != null && (pizzaMode || eligible(person, role))
+                }) { person, role ->
                     addToShift(requireNotNull(role), person)
                 }
             }.apply { isEnabled = !busy })
@@ -743,7 +745,9 @@ class CookShiftActivity : AppCompatActivity() {
             })
             content.addView(action("Добавить стажёра") { promoteTrainee(CookShiftWizard.Role.COOK) })
             content.addView(action("Добавить сотрудника") {
-                addEmployee("cook") { person, _ -> pizzaChoice = person.id; render() }
+                addEmployee("cook", canReuse = { person, _ -> person.id !in pizzaCooks }) { person, _ ->
+                    pizzaChoice = person.id; render()
+                }
             })
             if (employeeVisibilityEnabled) {
                 content.addView(action("Убрать сотрудника") { hideEmployee() })
@@ -904,7 +908,7 @@ class CookShiftActivity : AppCompatActivity() {
                 content.addView(action("Добавить стажёра") { promoteTrainee(role) })
             }
             content.addView(action("Добавить сотрудника") {
-                addEmployee(role?.let(::manualDirectoryRole)) { person, _ ->
+                addEmployee(role?.let(::manualDirectoryRole), canReuse = { person, _ -> person.id in allowed }) { person, _ ->
                     if (role == null || person.id in draft.available(role, listOf(person.id))) wizardChoice = person.id
                     render()
                 }
@@ -1099,6 +1103,7 @@ class CookShiftActivity : AppCompatActivity() {
     }
 
     private fun addEmployee(directoryRole: String? = null, shiftRoles: List<ShiftRoleOption> = emptyList(),
+                            canReuse: (CookEmployee, CookShiftWizard.Role?) -> Boolean = { _, _ -> true },
                             onAdded: ((CookEmployee, CookShiftWizard.Role?) -> Unit)? = null) {
         val name = EditText(this).apply {
             hint = if (shiftRoles.isEmpty()) "Имя сотрудника" else "Фамилия и имя"
@@ -1169,6 +1174,7 @@ class CookShiftActivity : AppCompatActivity() {
         val dialog = builder.setNegativeButton("Отмена", null).setPositiveButton("Добавить", null).create()
         dialog.setOnShowListener {
             val submit = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            var confirmedDistinct: String? = null
             submit.setOnClickListener {
                 val text = name.text.toString().trim().replace(Regex("\\s+"), " ")
                 val assignedRole = shiftRole
@@ -1190,6 +1196,42 @@ class CookShiftActivity : AppCompatActivity() {
                 val pending = CookPendingEmployeeStore(CookLocalSession.preferences(applicationContext)).load()
                 val isPendingRetry = pending != null && pending.binding == currentBinding && pending.name == text &&
                     pending.roles == roles && !offlineMode && !preview
+                if (branded && pending == null && confirmedDistinct != text) {
+                    val matches = CookEmployeeLabels.candidates(text, employees)
+                    if (matches.isNotEmpty()) {
+                        val existing = matches.singleOrNull()
+                        if (existing == null) {
+                            name.error = "Есть несколько карточек. Уточните отчество или выберите из базы."
+                            return@setOnClickListener
+                        }
+                        val usable = canReuse(existing, assignedRole)
+                        val prompt = AlertDialog.Builder(this).setTitle("Сотрудник уже есть в базе")
+                            .setMessage(if (usable) existing.displayName else
+                                "${existing.displayName}\nПроверьте состав смены и выбранную роль.")
+                            .setNegativeButton("Уточнить ФИО", null)
+                        if (usable) prompt.setPositiveButton("Выбрать") { _, _ ->
+                            if (busy || binding != currentBinding || existing !in employees ||
+                                !canReuse(existing, assignedRole)) return@setPositiveButton
+                            dialog.dismiss()
+                            if (onAdded != null) onAdded(existing, assignedRole)
+                            else {
+                                selectedPeople.add(existing.id)
+                                render()
+                            }
+                        }
+                        if (text.split(" ").size == 3 && existing.displayName.trim().split(Regex("\\s+")).size == 2) {
+                            prompt.setNeutralButton("Другой сотрудник") { _, _ ->
+                                if (binding == currentBinding && !busy) {
+                                    confirmedDistinct = text
+                                    submit.performClick()
+                                    confirmedDistinct = null
+                                }
+                            }
+                        }
+                        prompt.showPhotoSheet()
+                        return@setOnClickListener
+                    }
+                }
                 if (!isPendingRetry && CookEmployeeLabels.nameExists(text, employees)) {
                     name.error = "Такое имя уже есть. Для другого сотрудника укажите отличающееся имя."
                     return@setOnClickListener
