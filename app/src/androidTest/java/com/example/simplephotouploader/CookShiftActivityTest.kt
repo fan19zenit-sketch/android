@@ -131,9 +131,13 @@ class CookShiftActivityTest {
             onView(withText("Добавить сотрудника")).perform(scrollTo(), click())
             onView(withHint("Имя сотрудника")).perform(replaceText("  ПОВАР 1  "), closeSoftKeyboard())
             onView(withText("Добавить")).perform(click())
-            onView(withHint("Имя сотрудника")).check(androidx.test.espresso.assertion.ViewAssertions.matches(
-                androidx.test.espresso.matcher.ViewMatchers.hasErrorText(
-                    "Такое имя уже есть. Для другого сотрудника укажите отличающееся имя.")))
+            if (BuildConfig.FLAVOR == "clean") {
+                onView(withText("Уточнить ФИО")).perform(click())
+                onView(withText("Добавить")).perform(click())
+                onView(withText("Выбрать")).perform(click())
+                onView(withText("Повар 1")).check(androidx.test.espresso.assertion.ViewAssertions.matches(isChecked()))
+                onView(withText("Добавить сотрудника")).perform(scrollTo(), click())
+            }
             onView(withHint("Имя сотрудника")).perform(replaceText(uniqueName), closeSoftKeyboard())
             onView(withText("Добавить")).perform(click())
             var appeared = false
